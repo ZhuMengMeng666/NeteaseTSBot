@@ -60,6 +60,8 @@ from .runtime_config import (
 )
 from .managed_assets import ASSET_BY_KEY, asset_path, asset_payload, delete_asset, detect_image_type, save_asset, MAX_IMAGE_BYTES
 from .netease import NeteaseClient
+from .netease_likes import fetch_likes
+from .netease_errors import LEGACY_AUTO_BITRATE, is_risk_response, risk_response_or_raise
 from .netease_cookie import extract_netease_auth_cookie, has_netease_auth_cookie
 from .qqmusic import QQMusicClient
 from .qqmusic_login import QQMusicCookieSetRequest, create_qqmusic_login_router
@@ -3139,7 +3141,7 @@ def _netease_notice_for_duration(duration_ms: int | None) -> str:
 
 
 async def _request_netease_song_url(*, song_id: str, cookie: str, quality_level: str) -> dict:
-    """Retry standard once when automatic quality is rejected by upstream risk control."""
+    """Auto quality tries standard, then legacy bitrate only for risk control."""
     normalized = _normalize_netease_quality_level(quality_level, strict=True)
     requested_level = _resolve_netease_request_level(normalized)
     levels = (requested_level, "standard") if normalized == "auto" else (requested_level,)
@@ -3147,30 +3149,21 @@ async def _request_netease_song_url(*, song_id: str, cookie: str, quality_level:
         try:
             data = await netease.song_url_v1(song_id=song_id, cookie=cookie, level=level)
         except httpx.HTTPStatusError as exc:
-            try:
-                payload = exc.response.json()
-            except ValueError:
-                payload = {}
-            code = payload.get("code") if isinstance(payload, dict) else None
-            if str(code) != "-460":
-                # Do not reflect response bodies, request URLs or credentials to chat/API callers.
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"网易云音乐接口返回 HTTP {exc.response.status_code}，请稍后重试或检查 API 服务",
-                ) from None
-        else:
-            if str(data.get("code")) != "-460":
-                return data
+            data = risk_response_or_raise(exc)
+        if not is_risk_response(data):
+            return data
         if index + 1 < len(levels):
             logger.warning("网易云高音质请求被风控拒绝 (code=-460)，自动音质回退 standard 一次")
-    # 新版按音质接口在机房 IP 上会被持续风控（-460），再试一次按码率的旧接口
-    try:
-        legacy = await netease.song_url(song_id=song_id, cookie=cookie, br=320000)
-    except httpx.HTTPStatusError:
-        legacy = None
-    if isinstance(legacy, dict) and legacy.get("data"):
-        logger.warning("网易云按音质接口持续被风控，已退回旧接口按码率取流")
-        return legacy
+    if normalized == "auto":
+        logger.warning("网易云按音质接口持续被风控，尝试旧接口按码率取流")
+        try:
+            legacy = await netease.song_url(song_id=song_id, cookie=cookie, br=LEGACY_AUTO_BITRATE)
+        except httpx.HTTPStatusError as exc:
+            legacy = risk_response_or_raise(exc)
+        if not isinstance(legacy, dict):
+            raise HTTPException(status_code=502, detail="网易云音乐接口返回无效的数据格式")
+        if not is_risk_response(legacy):
+            return legacy
     raise HTTPException(
         status_code=503,
         detail="网易云暂时拒绝播放请求 (code=-460)：网络环境风险，请稍后重试或选择标准音质",
@@ -5075,94 +5068,9 @@ async def netease_account(request: Request) -> dict:
 
 @app.get("/netease/likelist")
 async def netease_likelist(request: Request, offset: int = 0, limit: int = 0) -> dict:
-    cookie = _get_netease_cookie_from_header(request)
-    account = await netease.user_account(cookie=cookie)
-    profile = (account or {}).get("profile") or {}
-    uid = profile.get("userId")
-    if not uid:
-        raise HTTPException(status_code=400, detail="unable to determine uid from cookie")
-    data = await netease.likelist(uid=str(uid), cookie=cookie)
-    ids = (data or {}).get("ids") or []
-
-    songs: list[dict] = []
-    try:
-        if isinstance(ids, list) and ids:
-            chunk_size = 200
-            id_strs = [str(i) for i in ids if i is not None and str(i).strip()]
-
-            if offset < 0:
-                offset = 0
-            if limit and limit > 0:
-                page_ids = id_strs[offset : offset + limit]
-            else:
-                page_ids = id_strs
-
-            async def _fetch_song_detail(chunk: list[str]) -> list[dict]:
-                if not chunk:
-                    return []
-                detail = await netease.song_detail(song_id=",".join(chunk), cookie=cookie)
-                dsongs = (detail or {}).get("songs") or []
-                if isinstance(dsongs, list) and dsongs:
-                    return [s for s in dsongs if isinstance(s, dict)]
-                return []
-
-            chunks = [page_ids[i : i + chunk_size] for i in range(0, len(page_ids), chunk_size)]
-            results = await asyncio.gather(*[_fetch_song_detail(c) for c in chunks], return_exceptions=True)
-            for r in results:
-                if isinstance(r, Exception):
-                    continue
-                songs.extend(r)
-    except Exception:
-        songs = []
-
-    # 收藏时间：从「我喜欢的音乐」歌单的 trackIds 里取 at（毫秒），供前端按添加时间排序
-    added_at_by_id: dict[str, int] = {}
-    try:
-        playlists = await netease.user_playlist(uid=str(uid), cookie=cookie)
-        liked = next(
-            (
-                p
-                for p in (playlists or {}).get("playlist") or []
-                if int(p.get("specialType") or 0) == 5
-            ),
-            None,
-        )
-        if liked and liked.get("id"):
-            detail = await netease.playlist_detail(str(liked["id"]), cookie=cookie)
-            track_ids = ((detail or {}).get("playlist") or {}).get("trackIds") or []
-            for entry in track_ids:
-                if not isinstance(entry, dict):
-                    continue
-                track_id = entry.get("id")
-                added_at = entry.get("at")
-                if track_id is None or added_at is None:
-                    continue
-                try:
-                    added_at_by_id[str(track_id)] = int(added_at)
-                except (TypeError, ValueError):
-                    continue
-    except Exception:
-        added_at_by_id = {}
-
-    for song in songs:
-        if isinstance(song, dict):
-            added_at = added_at_by_id.get(str(song.get("id")))
-            if added_at is not None:
-                song["added_at"] = added_at
-
-    # Keep original fields (ids, code, etc.) and add songs for frontend rendering.
-    out = dict(data or {})
-    out["songs"] = songs
-    try:
-        if isinstance(ids, list):
-            out["total"] = len(ids)
-            out["offset"] = int(offset)
-            out["limit"] = int(limit)
-            if limit and limit > 0:
-                out["has_more"] = (offset + limit) < len(ids)
-    except Exception:
-        pass
-    return out
+    return await fetch_likes(
+        netease, cookie=_get_netease_cookie_from_header(request), offset=offset, limit=limit,
+    )
 
 
 @app.get("/netease/likes")

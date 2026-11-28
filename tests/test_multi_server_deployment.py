@@ -16,8 +16,8 @@ class MultiServerDeploymentTests(unittest.TestCase):
     def test_only_web_publishes_a_port_and_each_bot_has_its_own_network(self):
         compose = render_compose(PAIR)
         services = compose["services"]
-        self.assertEqual(["127.0.0.1:8080:8080"], services["web"]["ports"])
-        self.assertEqual(4, sum("build" in service for service in services.values()))
+        self.assertEqual(["8080:8080"], services["web"]["ports"])
+        self.assertEqual(3, sum("build" in service for service in services.values()))
         for identifier in ("home", "friends"):
             with self.subTest(server=identifier):
                 backend = services[f"backend-{identifier}"]
@@ -28,16 +28,9 @@ class MultiServerDeploymentTests(unittest.TestCase):
                 self.assertEqual(backend["networks"], voice["networks"])
                 self.assertEqual(backend["volumes"], voice["volumes"])
                 self.assertEqual(f"voice-{identifier}:50051", backend["environment"]["TSBOT_VOICE_GRPC_ADDR"])
-                self.assertEqual("unless-stopped", backend["restart"])
-                self.assertEqual("unless-stopped", voice["restart"])
         self.assertTrue(set(services["backend-home"]["volumes"]).isdisjoint(services["backend-friends"]["volumes"]))
         self.assertNotEqual(services["backend-home"]["env_file"], services["backend-friends"]["env_file"])
         self.assertEqual({"server-home", "server-friends"}, set(compose["networks"]))
-        netease = services["netease-api"]
-        self.assertNotIn("ports", netease)
-        self.assertEqual(["server-home", "server-friends"], netease["networks"])
-        self.assertEqual("tsbot-multi-netease-api:local", netease["image"])
-        self.assertIn("node -e", netease["healthcheck"]["test"][1])
 
     def test_gateway_scopes_login_cookies_and_does_not_route_unknown_servers(self):
         nginx = render_nginx(PAIR)
@@ -50,6 +43,28 @@ class MultiServerDeploymentTests(unittest.TestCase):
         services = render_compose(PAIR)["services"]
         self.assertNotEqual(services["backend-home"]["environment"]["TSBOT_SESSION_COOKIE_NAME"],
                             services["backend-friends"]["environment"]["TSBOT_SESSION_COOKIE_NAME"])
+
+    def test_runtime_services_have_healthchecks_restart_and_log_rotation(self):
+        services = render_compose(PAIR)["services"]
+        for identifier in ("home", "friends"):
+            backend = services[f"backend-{identifier}"]
+            voice = services[f"voice-{identifier}"]
+            for service in (backend, voice):
+                self.assertEqual("unless-stopped", service["restart"])
+                self.assertEqual({"max-size": "10m", "max-file": "3"}, service["logging"]["options"])
+                self.assertIn("healthcheck", service)
+        self.assertEqual("unless-stopped", services["web"]["restart"])
+        self.assertEqual({"max-size": "10m", "max-file": "3"}, services["web"]["logging"]["options"])
+        self.assertIn("healthcheck", services["web"])
+
+    def test_gateway_and_management_can_start_without_unavailable_instances(self):
+        services = render_compose(PAIR)["services"]
+        self.assertNotIn("depends_on", services["web"])
+        for identifier in ("home", "friends"):
+            self.assertNotIn("depends_on", services[f"backend-{identifier}"])
+        nginx = render_nginx(PAIR)
+        self.assertIn("server backend-home:8009 resolve;", nginx)
+        self.assertIn("server backend-friends:8009 resolve;", nginx)
 
     def test_generated_catalog_contains_only_public_ids_and_labels(self):
         self.assertEqual({"servers": [{"id": "home", "name": "主服务器"},
