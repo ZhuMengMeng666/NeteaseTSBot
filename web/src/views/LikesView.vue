@@ -1,108 +1,58 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { apiGet, apiPost } from '../api'
+import { apiPost } from '../api'
 import { buildNeteaseQueuePayload } from '../utils/queue'
-import { 
-  Heart, 
-  Play, 
-  Plus, 
-  Clock, 
+import {
+  Heart,
+  Play,
+  Plus,
   Music,
   RefreshCw,
   AlertCircle,
-  ArrowUpDown,
-  Check,
-  ChevronDown,
   Search
 } from 'lucide-vue-next'
 import { getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
-import { filterLikedSongs } from '../utils/likesSearch'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import { useTransientMessage } from '../composables/useTransientMessage'
-import { DEMO_MODE } from '../demoMode'
+import { useNeteaseLikes } from '../composables/useNeteaseLikes'
+import LikesSortSelector from '../components/LikesSortSelector.vue'
+import { isNearLikesBottom, useLikesDisplay, type LikesSortMode } from '../composables/useLikesDisplay'
 
-const USER_COOKIE_KEY = 'tsbot_user_netease_cookie'
-const LIKES_CACHE_KEY = 'tsbot_likes_cache_v2'
-const LIKES_CACHE_DURATION = 150 * 60 * 1000 // 5分钟缓存
 const SORT_STORAGE_KEY = 'tsbot:likes:sort'
 
-const PAGE_SIZE = 200
+type SortMode = LikesSortMode
 
-type SortMode = 'default' | 'added' | 'name'
-
-const SORT_OPTIONS: { value: SortMode; label: string }[] = [
-  { value: 'default', label: '顺序' },
-  { value: 'added', label: '添加时间（新→旧）' },
-  { value: 'name', label: '名称（A→Z）' },
-]
-
-const error = ref('')
-const likes = ref<any>(null)
-const loading = ref(false)
-
-const offset = ref(0)
-const hasMore = ref(false)
+const { error, likes, loading, load } = useNeteaseLikes()
 const sortMode = ref<SortMode>(loadSortMode())
-const showSortMenu = ref(false)
-const sortMenuRef = ref<HTMLElement | null>(null)
 const searchQuery = ref('')
+const songList = computed<any[]>(() => Array.isArray(likes.value?.songs) ? likes.value.songs : [])
+const { visibleSongs, hasMore, loadMore } = useLikesDisplay(songList, searchQuery, sortMode)
+const loadingMore = ref(false)
+let loadMoreFrame = 0
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
 
 function loadSortMode(): SortMode {
-  try {
-    const raw = String(localStorage.getItem(SORT_STORAGE_KEY) || '')
-    return raw === 'added' || raw === 'name' ? raw : 'default'
-  } catch {
-    return 'default'
-  }
+  const raw = localStorage.getItem(SORT_STORAGE_KEY)
+  return raw === 'added' || raw === 'name' ? raw : 'default'
 }
-
-const currentSortLabel = computed(
-  () => SORT_OPTIONS.find((option) => option.value === sortMode.value)?.label || '顺序',
-)
 
 function selectSort(value: SortMode) {
+  localStorage.setItem(SORT_STORAGE_KEY, value)
   sortMode.value = value
-  showSortMenu.value = false
-  try {
-    localStorage.setItem(SORT_STORAGE_KEY, sortMode.value)
-  } catch {
-    // 忽略存储失败
-  }
 }
 
-function toggleSortMenu() {
-  showSortMenu.value = !showSortMenu.value
+function handleScroll(event: Event) {
+  if (loadingMore.value || !hasMore.value) return
+  const target = event.currentTarget as HTMLElement | null
+  if (!target || !isNearLikesBottom(target)) return
+
+  loadingMore.value = true
+  loadMoreFrame = requestAnimationFrame(() => {
+    loadMore()
+    loadingMore.value = false
+    loadMoreFrame = 0
+  })
 }
-
-function handleDocumentPointerDown(event: PointerEvent) {
-  if (!showSortMenu.value) return
-  const target = event.target as Node | null
-  if (!target) return
-  if (sortMenuRef.value?.contains(target)) return
-  showSortMenu.value = false
-}
-
-function handleDocumentKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') showSortMenu.value = false
-}
-
-const sortedSongs = computed(() => {
-  const list = Array.isArray(likes.value?.songs) ? [...likes.value.songs] : []
-  if (sortMode.value === 'added') {
-    return list.sort((a, b) => Number(b?.added_at || 0) - Number(a?.added_at || 0))
-  }
-  if (sortMode.value === 'name') {
-    return list.sort((a, b) =>
-      String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-CN', { numeric: true }),
-    )
-  }
-  return list
-})
-
-const visibleSongs = computed(() => {
-  return filterLikedSongs(sortedSongs.value, searchQuery.value)
-})
 
 const favoriteSongIds = ref<Set<number>>(new Set())
 
@@ -119,110 +69,6 @@ function isLocalFavorite(song: any): boolean {
 function toggleLocalFavorite(song: any) {
   toggleFavoriteSong(song)
   refreshFavoriteSongIds()
-}
-
-// 缓存相关函数
-function getCachedLikes(): any | null {
-  try {
-    const cached = localStorage.getItem(LIKES_CACHE_KEY)
-    if (!cached) return null
-    
-    const { data, timestamp } = JSON.parse(cached)
-    const now = Date.now()
-    
-    // 检查缓存是否过期
-    if (now - timestamp > LIKES_CACHE_DURATION) {
-      localStorage.removeItem(LIKES_CACHE_KEY)
-      return null
-    }
-    
-    return data
-  } catch {
-    return null
-  }
-}
-
-function setCachedLikes(data: any): void {
-  try {
-    const cacheData = {
-      data,
-      timestamp: Date.now()
-    }
-    localStorage.setItem(LIKES_CACHE_KEY, JSON.stringify(cacheData))
-  } catch {
-    // 忽略缓存写入错误
-  }
-}
-
-function clearCachedLikes(): void {
-  localStorage.removeItem(LIKES_CACHE_KEY)
-}
-
-async function load(forceRefresh = false) {
-  loading.value = true
-  error.value = ''
-  
-  // 如果不是强制刷新，先尝试从缓存读取
-  if (!forceRefresh) {
-    const cachedData = getCachedLikes()
-    if (cachedData) {
-      likes.value = cachedData
-      offset.value = Number(cachedData?.offset ?? 0) + (Number(cachedData?.limit ?? 0) || PAGE_SIZE)
-      hasMore.value = Boolean(cachedData?.has_more)
-      loading.value = false
-      refreshFavoriteSongIds()
-      return
-    }
-  }
-  
-  // 重置状态并重新加载
-  likes.value = null
-  offset.value = 0
-  hasMore.value = false
-  
-  try {
-    const cookie = localStorage.getItem(USER_COOKIE_KEY) || ''
-    if (!cookie && !DEMO_MODE) {
-      throw new Error('需要先设置网易云音乐 Cookie')
-    }
-    // 一次取全部收藏，才能对整库做排序（不再需要「加载更多」）
-    const data = await apiGet<any>('/netease/likes?offset=0&limit=0', { 'X-Netease-Cookie': cookie })
-    likes.value = data
-    offset.value = Number(data?.offset ?? 0) + (Number(data?.limit ?? 0) || PAGE_SIZE)
-    hasMore.value = Boolean(data?.has_more)
-    
-    // 缓存数据
-    setCachedLikes(data)
-  } catch (e: any) {
-    error.value = String(e?.message ?? e)
-  } finally {
-    loading.value = false
-    refreshFavoriteSongIds()
-  }
-}
-
-async function loadMore() {
-  if (loading.value || !hasMore.value) return
-
-  loading.value = true
-  error.value = ''
-  try {
-    const cookie = localStorage.getItem(USER_COOKIE_KEY) || ''
-    if (!cookie && !DEMO_MODE) {
-      throw new Error('需要先设置网易云音乐 Cookie')
-    }
-    const data = await apiGet<any>(`/netease/likes?offset=${offset.value}&limit=${PAGE_SIZE}`, { 'X-Netease-Cookie': cookie })
-    const prev = likes.value || {}
-    const prevSongs = Array.isArray(prev?.songs) ? prev.songs : []
-    const nextSongs = Array.isArray(data?.songs) ? data.songs : []
-    likes.value = { ...prev, ...data, songs: [...prevSongs, ...nextSongs] }
-    offset.value = Number(data?.offset ?? offset.value) + (Number(data?.limit ?? 0) || PAGE_SIZE)
-    hasMore.value = Boolean(data?.has_more)
-  } catch (e: any) {
-    error.value = String(e?.message ?? e)
-  } finally {
-    loading.value = false
-  }
 }
 
 async function playTrack(song: any) {
@@ -251,24 +97,20 @@ function formatDuration(duration: number): string {
 
 onMounted(() => {
   refreshFavoriteSongIds()
-  load(false) // 首次加载使用缓存
-  document.addEventListener('pointerdown', handleDocumentPointerDown)
-  document.addEventListener('keydown', handleDocumentKeydown)
+  load(false)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('pointerdown', handleDocumentPointerDown)
-  document.removeEventListener('keydown', handleDocumentKeydown)
+  if (loadMoreFrame) cancelAnimationFrame(loadMoreFrame)
 })
 </script>
 
 <template>
   <div class="h-full flex flex-col bg-gray-50">
-    <!-- Header -->
-    <div class="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-20 shadow-sm">
+    <div class="bg-white border-b border-gray-200 px-4 md:px-6 py-4 sticky top-0 z-20 shadow-sm">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-4">
-          <h1 class="text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
+          <h1 class="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2 whitespace-nowrap">
             <Heart :size="28" class="text-red-500" fill="currentColor" />
             我的喜欢
           </h1>
@@ -277,57 +119,10 @@ onUnmounted(() => {
           </span>
         </div>
         <div class="flex items-center gap-2">
-          <div ref="sortMenuRef" class="relative">
-            <button
-              type="button"
-              @click="toggleSortMenu"
-              aria-haspopup="listbox"
-              :aria-expanded="showSortMenu"
-              title="排序方式"
-              class="group inline-flex items-center gap-2 whitespace-nowrap rounded-full border bg-white py-1.5 pl-3.5 pr-2.5 text-sm font-medium shadow-sm transition-all duration-200"
-              :class="showSortMenu
-                ? 'border-red-200 bg-red-50/50 text-red-600 shadow'
-                : 'border-gray-200 text-gray-600 hover:border-red-200 hover:text-red-600 hover:shadow'"
-            >
-              <ArrowUpDown
-                :size="15"
-                class="text-gray-400 transition-colors duration-200"
-                :class="{ '!text-red-500': showSortMenu, 'group-hover:text-red-500': !showSortMenu }"
-              />
-              <span>{{ currentSortLabel }}</span>
-              <ChevronDown
-                :size="14"
-                class="text-gray-400 transition-transform duration-200"
-                :class="{ 'rotate-180 text-red-500': showSortMenu }"
-              />
-            </button>
-
-            <Transition name="sort-fade">
-              <div
-                v-if="showSortMenu"
-                role="listbox"
-                class="absolute right-0 z-30 mt-2 w-52 origin-top-right rounded-2xl border border-gray-100 bg-white/95 p-1.5 shadow-xl shadow-gray-300/30 backdrop-blur-sm"
-              >
-                <button
-                  v-for="option in SORT_OPTIONS"
-                  :key="option.value"
-                  type="button"
-                  role="option"
-                  :aria-selected="sortMode === option.value"
-                  @click="selectSort(option.value)"
-                  class="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150"
-                  :class="sortMode === option.value
-                    ? 'bg-red-50 font-medium text-red-600'
-                    : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
-                >
-                  <span>{{ option.label }}</span>
-                  <Check v-if="sortMode === option.value" :size="15" class="text-red-500" />
-                </button>
-              </div>
-            </Transition>
-          </div>
+          <LikesSortSelector :model-value="sortMode" @update:model-value="selectSort" />
           <button
             @click="() => load(true)"
+            aria-label="刷新"
             :disabled="loading"
             class="btn-secondary text-sm py-1.5 px-3"
           >
@@ -337,29 +132,29 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 搜索框 -->
       <div class="relative mt-3">
         <Search :size="18" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
         <input
           v-model="searchQuery"
           type="text"
+          aria-label="搜索我的喜欢"
           placeholder="在我喜欢中搜索..."
           class="w-full pl-10 pr-4 py-2 bg-gray-100 border border-transparent focus:bg-white focus:border-red-300 focus:ring-2 focus:ring-red-100 rounded-lg text-sm transition-all duration-200 outline-none"
         />
       </div>
     </div>
 
-    <!-- Content -->
-    <div class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin">
-      <!-- Loading state -->
+    <div
+      class="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-24 scrollbar-thin"
+      @scroll.passive="handleScroll"
+    >
       <div v-if="loading && (!likes || !likes.songs)" class="h-64 flex items-center justify-center">
         <div class="flex flex-col items-center gap-3">
           <div class="animate-spin rounded-full h-8 w-8 border-2 border-red-500 border-t-transparent"></div>
           <div class="text-sm text-gray-500 font-medium">加载收藏中...</div>
         </div>
       </div>
-      
-      <!-- Error state -->
+
       <div v-else-if="error" class="bg-red-50 border border-red-200 rounded-xl p-4 text-center max-w-lg mx-auto my-8">
         <div class="flex items-center justify-center gap-2 text-red-800 font-medium mb-1">
           <AlertCircle :size="18" />
@@ -370,8 +165,7 @@ onUnmounted(() => {
           <RouterLink to="/cookie" class="btn-secondary text-xs bg-white text-red-600 border-red-200 hover:bg-red-50">前往设置页面配置 Cookie</RouterLink>
         </div>
       </div>
-      
-      <!-- Empty state -->
+
       <div v-else-if="likes && (!likes.songs || likes.songs.length === 0)" class="empty-state">
         <div class="w-20 h-20 bg-red-50 rounded-2xl flex items-center justify-center mb-6 text-red-500 shadow-sm">
           <Heart :size="40" fill="currentColor" />
@@ -380,7 +174,6 @@ onUnmounted(() => {
         <div class="text-gray-500">去搜索页面发现更多音乐吧</div>
       </div>
 
-      <!-- 搜索无结果 -->
       <div v-else-if="likes?.songs && visibleSongs.length === 0" class="empty-state">
         <div class="w-20 h-20 bg-gray-50 rounded-2xl flex items-center justify-center mb-6 text-gray-300 shadow-sm">
           <Search :size="40" />
@@ -388,10 +181,8 @@ onUnmounted(() => {
         <div class="text-gray-900 text-xl font-bold mb-2">没有找到匹配的收藏歌曲</div>
         <div class="text-gray-500">换个关键词试试</div>
       </div>
-      
-      <!-- Likes content -->
+
       <div v-else-if="likes?.songs" class="max-w-6xl mx-auto space-y-4 fade-in">
-        
         <div class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <table class="w-full text-left border-collapse">
             <thead class="bg-gray-50/50 text-gray-400 text-xs uppercase font-semibold border-b border-gray-100 hidden md:table-header-group">
@@ -410,30 +201,29 @@ onUnmounted(() => {
                 :key="song.id"
                 class="group hover:bg-red-50/30 transition-colors duration-200"
               >
-                <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-400 text-center font-medium group-hover:text-red-600 w-10 md:w-16">
+                <td class="hidden md:table-cell px-3 md:px-6 py-3 md:py-4 text-sm text-gray-400 text-center font-medium group-hover:text-red-600 w-10 md:w-16">
                   {{ Number(index) + 1 }}
                 </td>
                 <td class="px-3 md:px-6 py-3 md:py-4">
                   <div class="flex items-center gap-3 md:gap-4">
-                    <!-- Thumbnail -->
                     <div class="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 relative group/cover shadow-sm">
-                      <img 
-                        v-if="song.al?.picUrl" 
-                        :src="song.al.picUrl + '?param=100y100'" 
+                      <img
+                        v-if="song.al?.picUrl"
+                        :src="song.al.picUrl + '?param=100y100'"
                         :alt="song.name"
                         class="w-full h-full object-cover"
                       />
                       <div v-else class="w-full h-full bg-gradient-to-br from-red-400 to-pink-500 flex items-center justify-center">
                         <Music :size="16" class="text-white/50" />
                       </div>
-                      <div 
+                      <div
                         class="absolute inset-0 bg-black/10 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
                         @click="playTrack(song)"
                       >
                         <Play :size="16" class="text-white drop-shadow-md" fill="currentColor" />
                       </div>
                     </div>
-                    
+
                     <div class="min-w-0">
                       <div class="font-semibold text-gray-900 line-clamp-1 text-sm group-hover:text-red-600 transition-colors">{{ song.name }}</div>
                       <div class="text-xs text-gray-500 md:hidden line-clamp-1 mt-0.5">
@@ -448,7 +238,7 @@ onUnmounted(() => {
                 <td class="px-3 md:px-6 py-3 md:py-4 text-sm text-gray-500 hidden lg:table-cell">
                   <div class="truncate max-w-[150px]">{{ song.al?.name }}</div>
                 </td>
-                <td class="px-3 md:px-6 py-3 md:py-4 text-right text-sm text-gray-400 font-mono tabular-nums">
+                <td class="hidden sm:table-cell px-3 md:px-6 py-3 md:py-4 text-right text-sm text-gray-400 font-mono tabular-nums">
                   {{ formatDuration(song.dt) }}
                 </td>
                 <td class="px-3 md:px-6 py-3 md:py-4 text-right">
@@ -460,7 +250,7 @@ onUnmounted(() => {
                     >
                       <Plus :size="18" />
                     </button>
-                    
+
                     <button
                       @click="playTrack(song)"
                       class="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
@@ -468,7 +258,7 @@ onUnmounted(() => {
                     >
                       <Play :size="18" />
                     </button>
-                    
+
                     <button
                       @click="toggleLocalFavorite(song)"
                       :class="isLocalFavorite(song) ? 'text-red-500 bg-red-50' : 'text-gray-400 hover:text-red-600 hover:bg-red-50'"
@@ -485,14 +275,10 @@ onUnmounted(() => {
         </div>
 
         <div class="flex items-center justify-center py-6">
-          <button
-            v-if="hasMore"
-            @click="loadMore"
-            :disabled="loading"
-            class="btn-secondary text-sm py-2 px-4"
-          >
-            <span>加载更多</span>
-          </button>
+          <div v-if="hasMore" class="flex items-center gap-2 text-xs text-gray-400">
+            <RefreshCw :size="14" :class="{ 'animate-spin': loadingMore }" />
+            <span>{{ loadingMore ? '正在加载更多...' : '继续下拉加载更多' }}</span>
+          </div>
           <div v-else class="text-xs text-gray-400">
             已加载全部（{{ likes?.total ?? (likes?.songs?.length ?? 0) }}）
           </div>
@@ -502,16 +288,3 @@ onUnmounted(() => {
   </div>
   <FloatingErrorToast :message="actionError" />
 </template>
-
-<style scoped>
-.sort-fade-enter-active,
-.sort-fade-leave-active {
-  transition: opacity 160ms ease, transform 160ms ease;
-}
-
-.sort-fade-enter-from,
-.sort-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.98);
-}
-</style>

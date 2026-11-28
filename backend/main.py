@@ -60,8 +60,11 @@ from .runtime_config import (
 )
 from .managed_assets import ASSET_BY_KEY, asset_path, asset_payload, delete_asset, detect_image_type, save_asset, MAX_IMAGE_BYTES
 from .netease import NeteaseClient
+from .netease_likes import fetch_likes
+from .netease_errors import LEGACY_AUTO_BITRATE, is_risk_response, risk_response_or_raise
 from .netease_cookie import extract_netease_auth_cookie, has_netease_auth_cookie
 from .qqmusic import QQMusicClient
+from .qqmusic_login import QQMusicCookieSetRequest, create_qqmusic_login_router
 from .voice_client import VoiceClient, VoiceStatus
 from .music_quality import NETEASE_QUALITIES
 from .queue_quality import QQMUSIC_QUALITIES, encode_qqmusic_source, qqmusic_queue_quality, strip_qqmusic_source
@@ -88,9 +91,9 @@ voice = VoiceClient()
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BILIBILI_AUDIO_DIR = REPO_ROOT / "tmp" / "bilibili_audio"
-BILIBILI_AUDIO_CACHE_TTL_SECONDS = max(0, settings.bilibili_audio_cache_ttl_hours) * 3600
-BILIBILI_AUDIO_CACHE_MAX_BYTES = max(0, settings.bilibili_audio_cache_max_mb) * 1024 * 1024
-BILIBILI_AUDIO_PARTIAL_TTL_SECONDS = max(0, settings.bilibili_audio_partial_ttl_minutes) * 60
+SECONDS_PER_HOUR = 3600
+SECONDS_PER_MINUTE = 60
+BYTES_PER_MIB = 1024 * 1024
 _BILIBILI_VIDEO_ID_RE = re.compile(r"(BV[0-9A-Za-z]+|av\d+)", re.IGNORECASE)
 _BILIBILI_TAG_RE = re.compile(r"<[^>]+>")
 _BILIBILI_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
@@ -2228,9 +2231,9 @@ def _find_cached_bilibili_audio(video_id: str) -> str:
     requested_paths = set(BILIBILI_AUDIO_DIR.glob(f"{video_id}.*"))
     prune_result = prune_audio_cache(
         BILIBILI_AUDIO_DIR,
-        max_bytes=BILIBILI_AUDIO_CACHE_MAX_BYTES,
-        ttl_seconds=BILIBILI_AUDIO_CACHE_TTL_SECONDS,
-        partial_ttl_seconds=BILIBILI_AUDIO_PARTIAL_TTL_SECONDS,
+        max_bytes=settings.bilibili_audio_cache_max_mb * BYTES_PER_MIB,
+        ttl_seconds=settings.bilibili_audio_cache_ttl_hours * SECONDS_PER_HOUR,
+        partial_ttl_seconds=settings.bilibili_audio_partial_ttl_minutes * SECONDS_PER_MINUTE,
         protected_paths=requested_paths,
     )
     if prune_result.removed_files:
@@ -3138,7 +3141,7 @@ def _netease_notice_for_duration(duration_ms: int | None) -> str:
 
 
 async def _request_netease_song_url(*, song_id: str, cookie: str, quality_level: str) -> dict:
-    """Retry standard once when automatic quality is rejected by upstream risk control."""
+    """Auto quality tries standard, then legacy bitrate only for risk control."""
     normalized = _normalize_netease_quality_level(quality_level, strict=True)
     requested_level = _resolve_netease_request_level(normalized)
     levels = (requested_level, "standard") if normalized == "auto" else (requested_level,)
@@ -3146,30 +3149,21 @@ async def _request_netease_song_url(*, song_id: str, cookie: str, quality_level:
         try:
             data = await netease.song_url_v1(song_id=song_id, cookie=cookie, level=level)
         except httpx.HTTPStatusError as exc:
-            try:
-                payload = exc.response.json()
-            except ValueError:
-                payload = {}
-            code = payload.get("code") if isinstance(payload, dict) else None
-            if str(code) != "-460":
-                # Do not reflect response bodies, request URLs or credentials to chat/API callers.
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"网易云音乐接口返回 HTTP {exc.response.status_code}，请稍后重试或检查 API 服务",
-                ) from None
-        else:
-            if str(data.get("code")) != "-460":
-                return data
+            data = risk_response_or_raise(exc)
+        if not is_risk_response(data):
+            return data
         if index + 1 < len(levels):
             logger.warning("网易云高音质请求被风控拒绝 (code=-460)，自动音质回退 standard 一次")
-    # 新版按音质接口在机房 IP 上会被持续风控（-460），再试一次按码率的旧接口
-    try:
-        legacy = await netease.song_url(song_id=song_id, cookie=cookie, br=320000)
-    except httpx.HTTPStatusError:
-        legacy = None
-    if isinstance(legacy, dict) and legacy.get("data"):
-        logger.warning("网易云按音质接口持续被风控，已退回旧接口按码率取流")
-        return legacy
+    if normalized == "auto":
+        logger.warning("网易云按音质接口持续被风控，尝试旧接口按码率取流")
+        try:
+            legacy = await netease.song_url(song_id=song_id, cookie=cookie, br=LEGACY_AUTO_BITRATE)
+        except httpx.HTTPStatusError as exc:
+            legacy = risk_response_or_raise(exc)
+        if not isinstance(legacy, dict):
+            raise HTTPException(status_code=502, detail="网易云音乐接口返回无效的数据格式")
+        if not is_risk_response(legacy):
+            return legacy
     raise HTTPException(
         status_code=503,
         detail="网易云暂时拒绝播放请求 (code=-460)：网络环境风险，请稍后重试或选择标准音质",
@@ -4820,9 +4814,6 @@ async def admin_update_settings(
     request: Request,
     session: Session = Depends(get_session),
 ) -> dict:
-    global BILIBILI_AUDIO_CACHE_TTL_SECONDS, BILIBILI_AUDIO_CACHE_MAX_BYTES
-    global BILIBILI_AUDIO_PARTIAL_TTL_SECONDS
-
     _, admin_session = require_admin(request, session)
     require_csrf(request, admin_session)
     effects = update_settings(session, req.values, apply=req.apply)
@@ -4832,9 +4823,6 @@ async def admin_update_settings(
             if retry_task is not None:
                 await asyncio.gather(retry_task, return_exceptions=True)
         netease._base = settings.netease_api_base.rstrip("/")
-        BILIBILI_AUDIO_CACHE_TTL_SECONDS = max(0, settings.bilibili_audio_cache_ttl_hours) * 3600
-        BILIBILI_AUDIO_CACHE_MAX_BYTES = max(0, settings.bilibili_audio_cache_max_mb) * 1024 * 1024
-        BILIBILI_AUDIO_PARTIAL_TTL_SECONDS = max(0, settings.bilibili_audio_partial_ttl_minutes) * 60
         if "backend.voice_grpc_addr" in req.values:
             await voice.close()
         if "voice" in effects and any(key.startswith("voice.description_") for key in req.values):
@@ -5080,94 +5068,9 @@ async def netease_account(request: Request) -> dict:
 
 @app.get("/netease/likelist")
 async def netease_likelist(request: Request, offset: int = 0, limit: int = 0) -> dict:
-    cookie = _get_netease_cookie_from_header(request)
-    account = await netease.user_account(cookie=cookie)
-    profile = (account or {}).get("profile") or {}
-    uid = profile.get("userId")
-    if not uid:
-        raise HTTPException(status_code=400, detail="unable to determine uid from cookie")
-    data = await netease.likelist(uid=str(uid), cookie=cookie)
-    ids = (data or {}).get("ids") or []
-
-    songs: list[dict] = []
-    try:
-        if isinstance(ids, list) and ids:
-            chunk_size = 200
-            id_strs = [str(i) for i in ids if i is not None and str(i).strip()]
-
-            if offset < 0:
-                offset = 0
-            if limit and limit > 0:
-                page_ids = id_strs[offset : offset + limit]
-            else:
-                page_ids = id_strs
-
-            async def _fetch_song_detail(chunk: list[str]) -> list[dict]:
-                if not chunk:
-                    return []
-                detail = await netease.song_detail(song_id=",".join(chunk), cookie=cookie)
-                dsongs = (detail or {}).get("songs") or []
-                if isinstance(dsongs, list) and dsongs:
-                    return [s for s in dsongs if isinstance(s, dict)]
-                return []
-
-            chunks = [page_ids[i : i + chunk_size] for i in range(0, len(page_ids), chunk_size)]
-            results = await asyncio.gather(*[_fetch_song_detail(c) for c in chunks], return_exceptions=True)
-            for r in results:
-                if isinstance(r, Exception):
-                    continue
-                songs.extend(r)
-    except Exception:
-        songs = []
-
-    # 收藏时间：从「我喜欢的音乐」歌单的 trackIds 里取 at（毫秒），供前端按添加时间排序
-    added_at_by_id: dict[str, int] = {}
-    try:
-        playlists = await netease.user_playlist(uid=str(uid), cookie=cookie)
-        liked = next(
-            (
-                p
-                for p in (playlists or {}).get("playlist") or []
-                if int(p.get("specialType") or 0) == 5
-            ),
-            None,
-        )
-        if liked and liked.get("id"):
-            detail = await netease.playlist_detail(str(liked["id"]), cookie=cookie)
-            track_ids = ((detail or {}).get("playlist") or {}).get("trackIds") or []
-            for entry in track_ids:
-                if not isinstance(entry, dict):
-                    continue
-                track_id = entry.get("id")
-                added_at = entry.get("at")
-                if track_id is None or added_at is None:
-                    continue
-                try:
-                    added_at_by_id[str(track_id)] = int(added_at)
-                except (TypeError, ValueError):
-                    continue
-    except Exception:
-        added_at_by_id = {}
-
-    for song in songs:
-        if isinstance(song, dict):
-            added_at = added_at_by_id.get(str(song.get("id")))
-            if added_at is not None:
-                song["added_at"] = added_at
-
-    # Keep original fields (ids, code, etc.) and add songs for frontend rendering.
-    out = dict(data or {})
-    out["songs"] = songs
-    try:
-        if isinstance(ids, list):
-            out["total"] = len(ids)
-            out["offset"] = int(offset)
-            out["limit"] = int(limit)
-            if limit and limit > 0:
-                out["has_more"] = (offset + limit) < len(ids)
-    except Exception:
-        pass
-    return out
+    return await fetch_likes(
+        netease, cookie=_get_netease_cookie_from_header(request), offset=offset, limit=limit,
+    )
 
 
 @app.get("/netease/likes")
@@ -6053,33 +5956,6 @@ async def qqmusic_album_cover(album_mid: str) -> dict:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# QQ Music Login endpoints
-
-@app.get("/qqmusic/login/qr/key")
-async def qqmusic_qr_key() -> dict:
-    """获取QQ音乐二维码登录密钥"""
-    try:
-        return await qqmusic.get_qr_key()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.get("/qqmusic/login/qr/check")
-async def qqmusic_qr_check(qr_key: str, ptqrtoken: str, pt_login_sig: str = "") -> dict:
-    """检查QQ音乐二维码登录状态"""
-    try:
-        # Set the pt_login_sig in the client if provided
-        if pt_login_sig:
-            qqmusic._pt_login_sig = pt_login_sig
-        return await qqmusic.check_qr_status(qr_key, ptqrtoken)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-class QQMusicCookieSetRequest(BaseModel):
-    cookie: str
-
-
 class QQMusicQRConfirmRequest(BaseModel):
     auth_url: str
 
@@ -6119,12 +5995,11 @@ async def admin_qqmusic_qr_confirm(
     _require_admin_token(request)
     r = await qqmusic.confirm_qr_login(req.auth_url)
     c = (qqmusic.get_cookie() or "").strip()
-    print(f"[DEBUG] QR confirm - new cookie length: {len(c)}, preview: {c[:200]}...")
     if c:
         _set_secret(session, "qqmusic_cookie", c)
-        print(f"[DEBUG] QR confirm - cookie saved to database")
+        logger.info("QQ Music QR login cookie saved")
     else:
-        print(f"[DEBUG] QR confirm - no cookie to save")
+        logger.warning("QQ Music QR confirmation returned no cookie")
     return {"ok": True, "admin_cookie_set": bool(c), "uin": qqmusic.get_uin(), "raw": r}
 
 
@@ -6233,34 +6108,6 @@ async def admin_bilibili_qr_check(
     }
 
 
-@app.post("/qqmusic/login/cookie")
-async def qqmusic_set_cookie(req: QQMusicCookieSetRequest) -> dict:
-    """设置QQ音乐Cookie"""
-    try:
-        qqmusic.set_cookie(req.cookie)
-        return {"success": True, "message": "Cookie设置成功", "uin": qqmusic.get_uin()}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.get("/qqmusic/login/status")
-async def qqmusic_login_status() -> dict:
-    """获取QQ音乐登录状态"""
-    try:
-        if not qqmusic.get_cookie():
-            return {"logged_in": False, "message": "未设置Cookie"}
-        
-        refresh_result = await qqmusic.refresh_login()
-        return {
-            "logged_in": refresh_result["success"],
-            "message": refresh_result["message"],
-            "uin": qqmusic.get_uin(),
-            "cookie": qqmusic.get_cookie()
-        }
-    except Exception as e:
-        return {"logged_in": False, "message": str(e)}
-
-
 @app.get("/qqmusic/user/info")
 async def qqmusic_user_info() -> dict:
     """获取QQ音乐用户信息"""
@@ -6279,10 +6126,4 @@ async def qqmusic_user_playlists() -> dict:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.post("/qqmusic/login/refresh")
-async def qqmusic_refresh_login() -> dict:
-    """刷新QQ音乐登录状态"""
-    try:
-        return await qqmusic.refresh_login()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+app.include_router(create_qqmusic_login_router(qqmusic, _require_admin_token))
