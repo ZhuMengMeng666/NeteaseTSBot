@@ -50,6 +50,10 @@ def instance_services(server: Server, *, build: bool) -> dict:
     return {
         f"backend-{server.id}": {
             **instance_service(server, "backend", build=build), "environment": backend_env,
+            "depends_on": {
+                f"voice-{server.id}": {"condition": "service_healthy"},
+                "netease-api": {"condition": "service_healthy"},
+            },
             "healthcheck": {
                 "test": [
                     "CMD",
@@ -80,10 +84,30 @@ def instance_services(server: Server, *, build: bool) -> dict:
 def render_compose(deployment: Deployment) -> dict:
     instances = {key: value for index, server in enumerate(deployment.servers)
                  for key, value in instance_services(server, build=index == 0).items()}
+    netease_api = {
+        "image": "tsbot-multi-netease-api:local",
+        "build": {"context": ".", "dockerfile": "Dockerfile.netease-api"},
+        "pull_policy": "never",
+        "networks": [f"server-{server.id}" for server in deployment.servers],
+        "restart": "unless-stopped",
+        "healthcheck": {
+            "test": [
+                "CMD-SHELL",
+                'node -e "require(\'http\').get(\'http://127.0.0.1:3000/\', '
+                "r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))\"",
+            ],
+            "interval": "20s",
+            "timeout": "5s",
+            "retries": 5,
+            "start_period": "20s",
+        },
+        "logging": {"driver": "json-file", "options": LOG_OPTIONS},
+    }
     web = {
         "image": "tsbot-multi-web:local",
         "build": {"context": ".", "dockerfile": "Dockerfile.web"},
-        "ports": [f"{deployment.web_port}:{WEB_PORT}"],
+        "ports": [f"127.0.0.1:{deployment.web_port}:{WEB_PORT}"],
+        "depends_on": [f"backend-{server.id}" for server in deployment.servers],
         # Dynamic DNS lets the shared gateway start even when an instance is down.
         "networks": [f"server-{server.id}" for server in deployment.servers],
         # Mount the directory so regenerated files remain visible after atomic replacement.
@@ -91,7 +115,7 @@ def render_compose(deployment: Deployment) -> dict:
         "command": ["nginx", "-c", "/etc/tsbot-multi/nginx.conf", "-g", "daemon off;"],
         "restart": "unless-stopped",
         "healthcheck": {
-            "test": ["CMD-SHELL", f"wget -q -O /dev/null http://127.0.0.1:{WEB_PORT}/"],
+            "test": ["CMD-SHELL", f"wget -q -O /dev/null http://127.0.0.1:{WEB_PORT}/ || exit 1"],
             "interval": "20s",
             "timeout": "5s",
             "retries": 5,
@@ -101,7 +125,7 @@ def render_compose(deployment: Deployment) -> dict:
     }
     return {
         "name": "tsbot-multi",
-        "services": {**instances, "web": web},
+        "services": {**instances, "netease-api": netease_api, "web": web},
         "volumes": {f"voicetmp-{server.id}": {} for server in deployment.servers},
         "networks": {f"server-{server.id}": {} for server in deployment.servers},
     }

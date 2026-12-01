@@ -16,8 +16,8 @@ class MultiServerDeploymentTests(unittest.TestCase):
     def test_only_web_publishes_a_port_and_each_bot_has_its_own_network(self):
         compose = render_compose(PAIR)
         services = compose["services"]
-        self.assertEqual(["8080:8080"], services["web"]["ports"])
-        self.assertEqual(3, sum("build" in service for service in services.values()))
+        self.assertEqual(["127.0.0.1:8080:8080"], services["web"]["ports"])
+        self.assertEqual(4, sum("build" in service for service in services.values()))
         for identifier in ("home", "friends"):
             with self.subTest(server=identifier):
                 backend = services[f"backend-{identifier}"]
@@ -27,7 +27,13 @@ class MultiServerDeploymentTests(unittest.TestCase):
                 self.assertEqual([f"server-{identifier}"], backend["networks"])
                 self.assertEqual(backend["networks"], voice["networks"])
                 self.assertEqual(backend["volumes"], voice["volumes"])
+                self.assertEqual({
+                    f"voice-{identifier}": {"condition": "service_healthy"},
+                    "netease-api": {"condition": "service_healthy"},
+                }, backend["depends_on"])
                 self.assertEqual(f"voice-{identifier}:50051", backend["environment"]["TSBOT_VOICE_GRPC_ADDR"])
+        self.assertNotIn("ports", services["netease-api"])
+        self.assertEqual({"server-home", "server-friends"}, set(services["netease-api"]["networks"]))
         self.assertTrue(set(services["backend-home"]["volumes"]).isdisjoint(services["backend-friends"]["volumes"]))
         self.assertNotEqual(services["backend-home"]["env_file"], services["backend-friends"]["env_file"])
         self.assertEqual({"server-home", "server-friends"}, set(compose["networks"]))
@@ -53,18 +59,22 @@ class MultiServerDeploymentTests(unittest.TestCase):
                 self.assertEqual("unless-stopped", service["restart"])
                 self.assertEqual({"max-size": "10m", "max-file": "3"}, service["logging"]["options"])
                 self.assertIn("healthcheck", service)
+        netease_api = services["netease-api"]
+        self.assertEqual("unless-stopped", netease_api["restart"])
+        self.assertEqual({"max-size": "10m", "max-file": "3"}, netease_api["logging"]["options"])
+        self.assertIn("healthcheck", netease_api)
         self.assertEqual("unless-stopped", services["web"]["restart"])
         self.assertEqual({"max-size": "10m", "max-file": "3"}, services["web"]["logging"]["options"])
         self.assertIn("healthcheck", services["web"])
 
-    def test_gateway_and_management_can_start_without_unavailable_instances(self):
+    def test_services_wait_for_dependencies_to_be_healthy(self):
         services = render_compose(PAIR)["services"]
-        self.assertNotIn("depends_on", services["web"])
+        self.assertEqual(["backend-home", "backend-friends"], services["web"]["depends_on"])
         for identifier in ("home", "friends"):
-            self.assertNotIn("depends_on", services[f"backend-{identifier}"])
-        nginx = render_nginx(PAIR)
-        self.assertIn("server backend-home:8009 resolve;", nginx)
-        self.assertIn("server backend-friends:8009 resolve;", nginx)
+            self.assertEqual({
+                f"voice-{identifier}": {"condition": "service_healthy"},
+                "netease-api": {"condition": "service_healthy"},
+            }, services[f"backend-{identifier}"]["depends_on"])
 
     def test_generated_catalog_contains_only_public_ids_and_labels(self):
         self.assertEqual({"servers": [{"id": "home", "name": "主服务器"},

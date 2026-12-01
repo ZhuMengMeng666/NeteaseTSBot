@@ -12,6 +12,6 @@ This fork's `main` intentionally keeps these deployment-specific changes when sy
 - `Dockerfile.backend`: Aliyun apt/pip mirrors and the npmmirror Playwright download host.
 - `Dockerfile.voice-service`: Aliyun apt mirrors and the USTC crates sparse registry.
 - `Dockerfile.netease-api`: the packaged NeteaseCloudMusicApi 4.32.0 image.
-- `docker-compose.yml`: only Web is published on loopback; backend, voice service and Netease API remain internal. Keep restart policies, health checks, healthy startup ordering, timezone and log rotation.
+- `docker-compose.yml` and `scripts/multi_server_render.py`: only Web is published on loopback; backend, voice service and Netease API remain internal. Keep restart policies, health checks, healthy startup ordering, timezone and log rotation.
 
 When upstream changes these files or deployment defaults, merge the upstream behavior around these constraints instead of dropping them. Re-run Compose validation, Dockerfile checks, relevant image builds and repository tests after every upstream sync.
