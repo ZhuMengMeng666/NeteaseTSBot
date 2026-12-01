@@ -4,3 +4,14 @@
 - Keep that guide, the Chinese/English README summaries, Compose files, startup scripts and `tsbot.env.example` consistent when changing deployment defaults.
 - Distinguish source development, container deployment, remote build/test, production and disaster recovery. Repository checks do not verify a live deployment; do not invent host addresses or replace historical environment records.
 - Multi-server operations are documented in HOWTOSTART.md under “一个项目连接多个 TeamSpeak 服务器”. Keep the server catalog generator, Web selector, cookie isolation and that guide consistent. Generated instance data and credentials must remain untracked and outside Docker build contexts.
+
+## Main-only build hardening
+
+This fork's `main` intentionally keeps these deployment-specific changes when syncing from upstream:
+
+- `Dockerfile.backend`: Aliyun apt/pip mirrors and the npmmirror Playwright download host.
+- `Dockerfile.voice-service`: Aliyun apt mirrors and the USTC crates sparse registry.
+- `Dockerfile.netease-api`: the packaged NeteaseCloudMusicApi 4.32.0 image.
+- `docker-compose.yml`: only Web is published on loopback; backend, voice service and Netease API remain internal. Keep restart policies, health checks, healthy startup ordering, timezone and log rotation.
+
+When upstream changes these files or deployment defaults, merge the upstream behavior around these constraints instead of dropping them. Re-run Compose validation, Dockerfile checks, relevant image builds and repository tests after every upstream sync.
