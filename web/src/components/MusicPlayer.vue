@@ -329,6 +329,7 @@ import {
 } from 'lucide-vue-next'
 import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
+import { shouldAcceptPolledVolume } from '../utils/volumeSync'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { getQQMusicQuality, setQQMusicQuality, QQMUSIC_QUALITY_OPTIONS } from '../utils/qqmusicQuality'
 import {
@@ -425,6 +426,8 @@ let lastUpdateTime = 0
 let volumeWheelRemainder = 0
 let volumeCommitTimer: number | null = null
 let pendingVolume: number | null = null
+let volumeRequestInFlight = false
+let volumeAuthoritativeUntil = 0
 
 // Computed properties
 const formattedCurrentTime = computed(() => formatTime(playerState.value.currentTime))
@@ -617,19 +620,37 @@ function setVolume(volume: number) {
   const nextVolume = Math.min(100, Math.max(0, Math.round(volume)))
   playerState.value.volume = nextVolume
   pendingVolume = nextVolume
+  volumeAuthoritativeUntil = Date.now() + 1000
+  scheduleVolumeCommit()
+}
 
+function scheduleVolumeCommit() {
   if (volumeCommitTimer) {
     window.clearTimeout(volumeCommitTimer)
   }
   volumeCommitTimer = window.setTimeout(() => {
-    const committedVolume = pendingVolume
-    pendingVolume = null
     volumeCommitTimer = null
-    if (committedVolume === null) return
-    void apiPut('/voice/volume', { volume_percent: committedVolume }).catch(() => {
-      // Keep the local value responsive; the next poll reconciles server state.
-    })
+    void commitVolume()
   }, 80)
+}
+
+async function commitVolume() {
+  if (volumeRequestInFlight || pendingVolume === null) return
+
+  const committedVolume = pendingVolume
+  pendingVolume = null
+  volumeRequestInFlight = true
+  try {
+    await apiPut('/voice/volume', { volume_percent: committedVolume })
+  } catch {
+    // Keep the local value responsive; the next poll reconciles server state.
+  } finally {
+    volumeRequestInFlight = false
+    volumeAuthoritativeUntil = Math.max(volumeAuthoritativeUntil, Date.now() + 500)
+    if (pendingVolume !== null) {
+      scheduleVolumeCommit()
+    }
+  }
 }
 
 function adjustVolumeByWheel(event: WheelEvent) {
@@ -660,6 +681,7 @@ async function toggleMute() {
       volumeCommitTimer = null
       pendingVolume = null
     }
+    volumeAuthoritativeUntil = Date.now() + 1000
     const newVolume = playerState.value.isMuted ? playerState.value.volume || 50 : 0
     playerState.value.isMuted = !playerState.value.isMuted
     await apiPut('/voice/volume', { volume_percent: newVolume })
@@ -764,7 +786,14 @@ async function loadPlayerState() {
     const previousTrackId = currentTrack.value?.id
     
     playerState.value.isPlaying = state.state === 'playing'
-    playerState.value.volume = Number(state.volume_percent ?? 100)
+    if (shouldAcceptPolledVolume({
+      hasPendingValue: pendingVolume !== null,
+      hasScheduledCommit: volumeCommitTimer !== null,
+      requestInFlight: volumeRequestInFlight,
+      authoritativeUntil: volumeAuthoritativeUntil,
+    })) {
+      playerState.value.volume = Number(state.volume_percent ?? 100)
+    }
     playerState.value.currentTime = Number(state.current_time ?? 0)
     playerState.value.duration = Number(state.duration ?? 0)
     playerState.value.isShuffled = Boolean(state.is_shuffled ?? false)
