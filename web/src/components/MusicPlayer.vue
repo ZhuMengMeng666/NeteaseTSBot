@@ -1,34 +1,34 @@
 <template>
-  <div class="theme-player-shell fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-lg border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-50 transition-all duration-300">
+  <div class="theme-player-shell select-none fixed bottom-0 left-0 right-0 min-h-[5rem] bg-white/90 backdrop-blur-lg border-t border-gray-200 shadow-[0_-4px_20px_rgba(0,0,0,0.05)] z-50 transition-all duration-300">
     <!-- Progress Bar (Floating on top or integrated) -->
     <div 
-      class="absolute top-0 left-0 right-0 h-1 bg-transparent group cursor-pointer"
+      class="absolute -top-px left-0 right-0 h-[3px] bg-transparent group cursor-pointer"
       @click="handleProgressClick"
     >
-      <div class="absolute inset-0 bg-gray-200/50 group-hover:h-2 transition-all duration-200"></div>
+      <div class="theme-progress-track absolute inset-0 bg-gray-200/50 group-hover:h-1.5 transition-all duration-200"></div>
       <div 
-        class="absolute top-0 left-0 h-full bg-blue-600 group-hover:h-2 transition-all duration-200"
+        class="absolute top-0 left-0 h-full bg-blue-600 group-hover:h-1.5 transition-all duration-200"
         :style="{ width: `${progressPercent}%` }"
       >
         <div class="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white border border-gray-200 rounded-full shadow-md opacity-0 group-hover:opacity-100 transition-opacity transform translate-x-1/2 scale-0 group-hover:scale-100"></div>
       </div>
     </div>
 
-    <div class="max-w-screen-2xl mx-auto px-4 sm:px-6 py-3">
+    <div class="w-full px-4 sm:px-5 lg:px-6">
       <!-- Error display -->
       <div v-if="error" class="absolute bottom-full left-1/2 -translate-x-1/2 mb-4 px-4 py-2 bg-red-500 text-white rounded-lg text-sm shadow-lg animate-fade-in-up">
         {{ error }}
       </div>
       
-      <div v-if="recovery.pending" role="status" aria-live="polite" class="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <div v-if="recovery.pending" role="status" aria-live="polite" class="mt-2 mb-1 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
         <span>{{ pendingRecoveryMessage }}</span>
         <button class="rounded border border-amber-300 px-2 py-1 hover:bg-amber-100" @click="stopRecovery">停止并取消重试</button>
       </div>
 
       <!-- Main player content -->
-      <div class="flex items-center justify-between gap-2 sm:gap-4 h-14">
+      <div class="flex items-center justify-between gap-2 sm:gap-4 h-[79px]">
         <!-- Track info -->
-        <div class="flex items-center gap-3 min-w-0 flex-1 sm:w-[30%] sm:flex-none">
+        <div class="flex items-center gap-3 min-w-0 flex-1 sm:basis-0">
           <button
             @click="openLyrics"
             class="relative w-10 h-10 sm:w-12 sm:h-12 rounded-lg flex-shrink-0 overflow-hidden group shadow-sm ring-1 ring-black/5"
@@ -41,8 +41,8 @@
               :alt="currentTrack.title"
               class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
             />
-            <div v-else class="w-full h-full bg-gradient-to-br from-blue-400 to-indigo-500 flex items-center justify-center">
-              <div class="text-white/50">🎵</div>
+            <div v-else class="theme-accent-gradient w-full h-full flex items-center justify-center">
+              <Music :size="18" class="opacity-85" />
             </div>
             
             <!-- Hover overlay -->
@@ -63,7 +63,7 @@
           <button 
             @click="toggleLike"
             :class="[
-              'p-2 rounded-full transition-all duration-200 hidden sm:block',
+              'p-2 rounded-full transition-all duration-200 hidden sm:block shrink-0',
               isLiked 
                 ? 'text-red-500 hover:bg-red-50' 
                 : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100'
@@ -75,12 +75,12 @@
         </div>
         
         <!-- Player controls (Center) -->
-        <div class="flex flex-col items-center justify-center gap-1 flex-none sm:flex-1 max-w-xl">
-          <div class="flex items-center gap-2 sm:gap-3">
+        <div class="flex flex-col items-center justify-center gap-1 shrink-0">
+          <div class="flex items-center gap-1.5 sm:gap-2.5">
             <button
               @click="cyclePlaybackMode"
               :class="[
-                'inline-flex items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-2 transition-all duration-200 sm:px-3',
+                'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2 transition-all duration-200 sm:px-2.5',
                 playbackMode === 'list'
                   ? 'text-gray-500 hover:bg-gray-100 hover:text-gray-700'
                   : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
@@ -97,13 +97,13 @@
               aria-label="上一首"
               class="p-1.5 sm:p-2 text-gray-700 hover:text-blue-600 transition-colors hover:bg-gray-100 rounded-full"
             >
-              <SkipBack :size="20" class="sm:w-[22px] sm:h-[22px]" fill="currentColor" />
+              <SkipBack :size="20" class="sm:w-[21px] sm:h-[21px]" fill="currentColor" />
             </button>
             
             <button 
               @click="togglePlayPause"
               :aria-label="playerState.isPlaying ? '暂停' : '播放'"
-              class="p-2 sm:p-3 bg-gray-900 hover:bg-gray-800 text-white rounded-full transition-all duration-200 shadow-md hover:shadow-lg hover:scale-105 active:scale-95 flex items-center justify-center w-10 h-10 sm:w-12 sm:h-12"
+              class="theme-player-play-btn p-2 sm:p-2.5 bg-gray-900 hover:bg-gray-800 text-white rounded-full transition-all duration-200 shadow-md hover:shadow-lg hover:scale-105 active:scale-95 flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11"
             >
               <Play v-if="!playerState.isPlaying" :size="18" class="sm:w-5 sm:h-5 ml-0.5" fill="currentColor" />
               <Pause v-else :size="18" class="sm:w-5 sm:h-5" fill="currentColor" />
@@ -114,197 +114,98 @@
               aria-label="下一首"
               class="p-1.5 sm:p-2 text-gray-700 hover:text-blue-600 transition-colors hover:bg-gray-100 rounded-full"
             >
-              <SkipForward :size="20" class="sm:w-[22px] sm:h-[22px]" fill="currentColor" />
+              <SkipForward :size="20" class="sm:w-[21px] sm:h-[21px]" fill="currentColor" />
             </button>
           </div>
-          
-          <!-- Time info (Mobile hidden, shown on Desktop below controls if needed, but here we keep it simple) -->
         </div>
         
         <!-- Volume and additional controls (Right) -->
-        <div class="flex items-center gap-3 justify-end w-auto sm:w-[30%] min-w-0 relative">
-          <span class="text-xs text-gray-400 font-mono hidden lg:block w-20 text-right">
+        <div class="flex items-center gap-2 xl:gap-3 justify-end flex-none sm:flex-1 sm:basis-0 min-w-0 relative">
+          <span class="text-xs text-gray-400 font-mono hidden lg:inline-block whitespace-nowrap tabular-nums shrink-0">
             {{ formattedCurrentTime }} / {{ formattedDuration }}
           </span>
-
-          <div class="flex items-center gap-2 group/volume hidden sm:flex">
+          <div class="items-center gap-2 group/volume hidden sm:flex">
             <button 
               @click="toggleMute"
               aria-label="静音切换"
               class="p-1.5 text-gray-500 hover:text-gray-800 transition-colors"
             >
-              <VolumeX v-if="playerState.isMuted || playerState.volume === 0" :size="20" />
-              <Volume2 v-else :size="20" />
+              <VolumeX v-if="playerState.isMuted || playerState.volume === 0" :size="19" />
+              <Volume2 v-else :size="19" />
             </button>
 
             <div class="hidden md:flex items-center gap-2">
               <div
-                class="relative h-4 w-24 cursor-pointer"
+                class="volume-track relative h-4 w-20 xl:w-24 cursor-pointer rounded-full transition-shadow"
                 @wheel.prevent="adjustVolumeByWheel"
                 @mouseleave="resetVolumeWheel"
               >
-                <div class="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-gradient-to-r from-sky-400 via-violet-500 to-pink-500">
+                <div class="theme-volume-fill absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full">
                   <div
-                    class="absolute inset-y-0 right-0 bg-gray-200"
+                    class="theme-volume-unfilled absolute inset-y-0 right-0"
                     :style="{ left: `${volumePercent}%` }"
                   ></div>
                 </div>
                 <span
-                  class="pointer-events-none absolute top-1/2 z-10 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-slate-700 shadow"
+                  class="theme-volume-thumb pointer-events-none absolute top-1/2 z-10 h-3 w-3 -translate-y-1/2 rounded-full shadow"
                   :style="{ left: volumeThumbLeft }"
                 ></span>
                 <input
                   type="range"
                   min="0"
                   max="100"
-                  :value="playerState.volume"
+                  :value="volumePercent"
                   @input="setVolume(($event.target as HTMLInputElement).valueAsNumber)"
                   class="absolute inset-0 z-20 h-full w-full cursor-pointer opacity-0"
                   aria-label="音量"
+                  @focus="volumeFocused = true"
+                  @blur="volumeFocused = false"
                 />
               </div>
-              <span class="w-9 text-right font-mono text-xs tabular-nums text-gray-500">
-                {{ volumePercent }}%
+              <span
+                class="hidden lg:inline-block w-9 text-right font-mono text-xs tabular-nums transition-opacity duration-200"
+                :class="volumeInteracting ? 'text-gray-700 opacity-100' : 'text-gray-500 opacity-60'"
+              >
+                {{ displayVolume }}%
               </span>
             </div>
           </div>
           
           <button
-            class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-4 ml-1"
-            title="音效与音质偏好"
-            @click="toggleFxPanel"
+            v-if="canUseEffects"
+            class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-3 ml-0.5 shrink-0"
+            :class="showFxPanel ? 'text-blue-600' : ''"
+            title="输出音效"
+            @click="showFxPanel = !showFxPanel"
           >
             <MoreHorizontal :size="20" />
           </button>
 
-          <div v-if="showFxPanel" class="theme-floating-panel absolute bottom-full right-4 mb-3 w-80 max-h-[80vh] overflow-y-auto bg-white border border-gray-200 rounded-xl shadow-xl p-4">
-            <div class="flex items-center justify-between mb-3">
-              <div class="text-sm font-semibold text-gray-900">音效与音质偏好</div>
-              <button class="p-1 text-gray-400 hover:text-gray-700" @click="showFxPanel = false">✕</button>
-            </div>
-
-            <div class="space-y-4">
-              <div>
-                <div class="flex items-center justify-between text-xs text-gray-600 mb-1">
-                  <div>低音 (dB)</div>
-                  <div class="font-mono tabular-nums">{{ fxBassDb.toFixed(1) }}</div>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="18"
-                  step="0.1"
-                  :value="fxBassDb"
-                  class="w-full"
-                  @input="onFxBassDbInput(($event.target as HTMLInputElement).valueAsNumber)"
-                />
-              </div>
-
-              <div>
-                <div class="flex items-center justify-between text-xs text-gray-600 mb-1">
-                  <div>混响</div>
-                  <div class="font-mono tabular-nums">{{ fxReverbMix.toFixed(2) }}</div>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  :value="fxReverbMix"
-                  class="w-full"
-                  @input="onFxReverbMixInput(($event.target as HTMLInputElement).valueAsNumber)"
-                />
-              </div>
-
-              <div>
-                <div class="flex items-center justify-between text-xs text-gray-600 mb-1">
-                  <div>声像 (L/R)</div>
-                  <div class="font-mono tabular-nums">{{ fxPan.toFixed(2) }}</div>
-                </div>
-                <input
-                  type="range"
-                  min="-1"
-                  max="1"
-                  step="0.01"
-                  :value="fxPan"
-                  class="w-full"
-                  @input="onFxPanInput(($event.target as HTMLInputElement).valueAsNumber)"
-                />
-              </div>
-
-              <div>
-                <div class="flex items-center justify-between text-xs text-gray-600 mb-1">
-                  <div>立体声宽度</div>
-                  <div class="font-mono tabular-nums">{{ fxWidth.toFixed(2) }}</div>
-                </div>
-                <input
-                  type="range"
-                  min="0"
-                  max="3"
-                  step="0.01"
-                  :value="fxWidth"
-                  class="w-full"
-                  @input="onFxWidthInput(($event.target as HTMLInputElement).valueAsNumber)"
-                />
-              </div>
-
-              <label class="flex items-center justify-between text-sm text-gray-700">
-                <span>左右互换</span>
-                <input type="checkbox" :checked="fxSwapLr" @change="onFxSwapChange(($event.target as HTMLInputElement).checked)" />
-              </label>
-
-              <!-- Netease Quality Setting -->
-              <div class="pt-2 border-t border-gray-100">
-                <div class="text-xs font-semibold text-gray-600 mb-1">网易云请求音质</div>
-                <p class="text-xs text-gray-500 mb-2">服务器默认：{{ serverNeteaseLabel }}</p>
-                <div class="grid grid-cols-2 gap-2">
-                  <button
-                    v-for="option in NETEASE_QUALITY_OPTIONS"
-                    :key="option.value"
-                    @click="updateNeteaseQuality(option.value)"
-                    :class="[
-                      'px-2 py-1.5 text-[11px] font-medium rounded-lg transition-all duration-200 border text-center',
-                      neteaseQuality === option.value
-                        ? 'bg-blue-50 border-blue-200 text-blue-600 shadow-sm'
-                        : 'bg-white border-gray-100 text-gray-600 hover:border-gray-300'
-                    ]"
-                  >
-                    {{ option.label }}
-                  </button>
-                </div>
-              </div>
-
-              <div class="pt-2 border-t border-gray-100">
-                <label for="qqmusic-quality" class="text-xs font-semibold text-gray-600">QQ 音乐请求音质</label>
-                <p class="text-xs text-gray-500 my-2">服务器默认：{{ serverQQMusicLabel }}</p>
-                <select id="qqmusic-quality" class="w-full rounded border border-gray-200 px-2 py-2 text-sm" :value="qqmusicQuality" @change="updateQQMusicQuality(($event.target as HTMLSelectElement).value)">
-                  <option v-for="option in QQMUSIC_QUALITY_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-                <p class="mt-2 text-xs text-gray-500">偏好仅用于此浏览器的新点播。跟随服务器使用平台各自的默认值；权限与试听限制仍适用。</p>
-              </div>
-
-              <div class="flex items-center justify-end gap-2 pt-2">
-                <button
-                  class="px-3 py-1.5 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700"
-                  @click="resetFx"
-                  :disabled="fxLoading"
-                >
-                  重置
-                </button>
-                <button
-                  class="px-3 py-1.5 text-sm rounded-lg bg-blue-600 hover:bg-blue-700 text-white"
-                  @click="reloadFx"
-                  :disabled="fxLoading"
-                >
-                  刷新
-                </button>
-              </div>
-            </div>
-          </div>
+          
         </div>
       </div>
     </div>
   </div>
+
+  <div
+    v-if="showFxPanel"
+    class="fixed inset-0 z-40"
+    aria-hidden="true"
+    @click="showFxPanel = false"
+  />
+  <Transition name="studio-drawer">
+    <div
+      v-if="showFxPanel"
+      class="studio-drawer-scroll fixed bottom-24 right-3 z-50 max-h-[min(74vh,540px)] w-[min(352px,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl sm:right-5"
+    >
+      <AudioEffectsCard
+        compact
+        closable
+        surface="console"
+        @close="showFxPanel = false"
+      />
+    </div>
+  </Transition>
 </template>
 
 <script setup lang="ts">
@@ -322,23 +223,16 @@ import {
   Repeat1,
   Shuffle,
   ListMusic,
+  Music,
   Heart,
   MoreHorizontal,
   Maximize2,
-  SlidersHorizontal,
 } from 'lucide-vue-next'
 import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
 import { shouldAcceptPolledVolume } from '../utils/volumeSync'
+import AudioEffectsCard from './AudioEffectsCard.vue'
 import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
-import { getQQMusicQuality, setQQMusicQuality, QQMUSIC_QUALITY_OPTIONS } from '../utils/qqmusicQuality'
-import {
-  NETEASE_QUALITY_OPTIONS,
-  getNeteaseQualityLabel,
-  getNeteaseQualityLevel,
-  setNeteaseQualityLevel,
-  type NeteaseQualityLevel,
-} from '../utils/neteaseQuality'
 
 const router = useRouter()
 
@@ -392,34 +286,6 @@ async function stopRecovery() {
   }
 }
 const isLiked = ref(false)
-const neteaseQuality = ref<NeteaseQualityLevel>(getNeteaseQualityLevel())
-const qqmusicQuality = ref(getQQMusicQuality())
-const serverQuality = ref<{ netease?: { default: string }; qqmusic?: { default: string } }>({})
-const serverNeteaseLabel = computed(() => serverQuality.value.netease ? getNeteaseQualityLabel(serverQuality.value.netease.default) : '加载中')
-const serverQQMusicLabel = computed(() => QQMUSIC_QUALITY_OPTIONS.find(option => option.value === serverQuality.value.qqmusic?.default)?.label ?? '加载中')
-
-async function loadServerQuality() {
-  try {
-    const config = await apiGet<{ music_quality?: typeof serverQuality.value }>('/config/public')
-    serverQuality.value = config.music_quality ?? {}
-  } catch { /* The next opening refreshes server defaults. */ }
-}
-
-function updateQQMusicQuality(value: string) {
-  qqmusicQuality.value = setQQMusicQuality(value)
-}
-const showQualityMenu = ref(false)
-const qualityMenuRef = ref<HTMLElement | null>(null)
-
-const showFxPanel = ref(false)
-const fxLoading = ref(false)
-const fxPan = ref(0)
-const fxWidth = ref(1)
-const fxSwapLr = ref(false)
-const fxBassDb = ref(0)
-const fxReverbMix = ref(0)
-let fxDebounceTimer: number | null = null
-let fxPending: { pan?: number; width?: number; swap_lr?: boolean; bass_db?: number; reverb_mix?: number } = {}
 let timer: number | null = null
 let pollInterval = 1000 // Dynamic polling interval
 let lastUpdateTime = 0
@@ -432,7 +298,62 @@ let volumeAuthoritativeUntil = 0
 // Computed properties
 const formattedCurrentTime = computed(() => formatTime(playerState.value.currentTime))
 const formattedDuration = computed(() => formatTime(playerState.value.duration))
-const volumePercent = computed(() => Math.min(100, Math.max(0, Math.round(playerState.value.volume))))
+const showFxPanel = ref(false)
+const effectsAdminOnly = ref(false)
+const isAdmin = ref(false)
+const canUseEffects = computed(() => !effectsAdminOnly.value || isAdmin.value)
+
+async function loadEffectsAccess() {
+  try {
+    const config = await apiGet<{ audio_fx_admin_only?: boolean }>('/config/public')
+    effectsAdminOnly.value = Boolean(config?.audio_fx_admin_only ?? false)
+  } catch {
+    effectsAdminOnly.value = false
+  }
+  if (!effectsAdminOnly.value) return
+  try {
+    const status = await apiGet<{ authenticated?: boolean }>('/auth/status')
+    isAdmin.value = Boolean(status?.authenticated ?? false)
+  } catch {
+    isAdmin.value = false
+  }
+  if (!canUseEffects.value) showFxPanel.value = false
+}
+const volumeFocused = ref(false)
+const volumeInteracting = ref(false)
+const displayVolume = ref(Math.round(playerState.value.volume))
+let volumeTweenFrame = 0
+
+/** Roll the readout toward the target; only user adjustments animate. */
+function tweenVolumeTo(target: number) {
+  const start = displayVolume.value
+  if (start === target) return
+  cancelAnimationFrame(volumeTweenFrame)
+  const began = performance.now()
+  const distance = target - start
+  const step = (now: number) => {
+    const progress = Math.min(1, (now - began) / 160)
+    const eased = 1 - Math.pow(1 - progress, 3)
+    displayVolume.value = Math.round(start + distance * eased)
+    if (progress < 1) volumeTweenFrame = requestAnimationFrame(step)
+  }
+  volumeTweenFrame = requestAnimationFrame(step)
+}
+let volumeInteractTimer: number | null = null
+
+function markVolumeInteracting() {
+  volumeInteracting.value = true
+  if (volumeInteractTimer) window.clearTimeout(volumeInteractTimer)
+  volumeInteractTimer = window.setTimeout(() => {
+    volumeInteracting.value = false
+    volumeInteractTimer = null
+  }, 1200)
+}
+const lastAudibleVolume = ref(100)
+const volumePercent = computed(() => {
+  if (playerState.value.isMuted) return 0
+  return Math.min(100, Math.max(0, Math.round(playerState.value.volume)))
+})
 const volumeThumbLeft = computed(() => `clamp(0px, calc(${volumePercent.value}% - 6px), calc(100% - 12px))`)
 const progressPercent = computed(() => {
   if (playerState.value.duration === 0) return 0
@@ -475,15 +396,6 @@ const playbackModeOptions: { value: PlaybackMode; label: string; icon: unknown }
   { value: 'repeat_all', label: '列表循环', icon: Repeat },
   { value: 'repeat_one', label: '单曲循环', icon: Repeat1 },
 ]
-const neteaseQualityButtonLabel = computed(() => {
-  const label = getNeteaseQualityLabel(neteaseQuality.value)
-  if (label === '自动最高') return '自动'
-  if (label === '高清环绕声') return '环绕'
-  if (label === '沉浸环绕声') return '沉浸'
-  if (label === '杜比全景声') return '杜比'
-  if (label === '超清母带') return '母带'
-  return label
-})
 
 // Format time in MM:SS format
 function formatTime(seconds: number): string {
@@ -513,89 +425,6 @@ function showError(msg: string) {
   setTimeout(() => error.value = '', 3000)
 }
 
-function toggleFxPanel() {
-  showFxPanel.value = !showFxPanel.value
-  if (showFxPanel.value) {
-    void loadFx()
-    void loadServerQuality()
-  }
-}
-
-async function loadFx() {
-  fxLoading.value = true
-  try {
-    const fx = await apiGet<any>('/voice/fx')
-    fxPan.value = Number(fx?.pan ?? 0)
-    fxWidth.value = Number(fx?.width ?? 1)
-    fxSwapLr.value = Boolean(fx?.swap_lr ?? false)
-    fxBassDb.value = Number(fx?.bass_db ?? 0)
-    fxReverbMix.value = Number(fx?.reverb_mix ?? 0)
-  } catch (e: any) {
-    showError(String(e?.message ?? e))
-  } finally {
-    fxLoading.value = false
-  }
-}
-
-async function pushFx(update: { pan?: number; width?: number; swap_lr?: boolean; bass_db?: number; reverb_mix?: number }) {
-  try {
-    await apiPut('/voice/fx', update)
-  } catch (e: any) {
-    showError(String(e?.message ?? e))
-  }
-}
-
-function scheduleFxUpdate(update: { pan?: number; width?: number; swap_lr?: boolean; bass_db?: number; reverb_mix?: number }) {
-  fxPending = { ...fxPending, ...update }
-  if (fxDebounceTimer) {
-    window.clearTimeout(fxDebounceTimer)
-  }
-  fxDebounceTimer = window.setTimeout(() => {
-    const payload = fxPending
-    fxPending = {}
-    fxDebounceTimer = null
-    void pushFx(payload)
-  }, 50)
-}
-
-function onFxPanInput(v: number) {
-  fxPan.value = v
-  scheduleFxUpdate({ pan: v })
-}
-
-function onFxWidthInput(v: number) {
-  fxWidth.value = v
-  scheduleFxUpdate({ width: v })
-}
-
-function onFxSwapChange(v: boolean) {
-  fxSwapLr.value = v
-  scheduleFxUpdate({ swap_lr: v })
-}
-
-function onFxBassDbInput(v: number) {
-  fxBassDb.value = v
-  scheduleFxUpdate({ bass_db: v })
-}
-
-function onFxReverbMixInput(v: number) {
-  fxReverbMix.value = v
-  scheduleFxUpdate({ reverb_mix: v })
-}
-
-async function reloadFx() {
-  await loadFx()
-}
-
-async function resetFx() {
-  fxPan.value = 0
-  fxWidth.value = 1
-  fxSwapLr.value = false
-  fxBassDb.value = 0
-  fxReverbMix.value = 0
-  await pushFx({ pan: 0, width: 1, swap_lr: false, bass_db: 0, reverb_mix: 0 })
-}
-
 async function skipForward() {
   try {
     await apiPost('/voice/next', {})
@@ -618,9 +447,14 @@ async function skipBackward() {
 
 function setVolume(volume: number) {
   const nextVolume = Math.min(100, Math.max(0, Math.round(volume)))
+  if (playerState.value.isMuted && nextVolume > 0) {
+    playerState.value.isMuted = false
+  }
   playerState.value.volume = nextVolume
+  tweenVolumeTo(nextVolume)
   pendingVolume = nextVolume
   volumeAuthoritativeUntil = Date.now() + 1000
+  markVolumeInteracting()
   scheduleVolumeCommit()
 }
 
@@ -655,11 +489,12 @@ async function commitVolume() {
 
 function adjustVolumeByWheel(event: WheelEvent) {
   const lineHeight = 40
+  const pageHeight = typeof window === "undefined" ? 800 : window.innerHeight
   const distance =
     event.deltaMode === WheelEvent.DOM_DELTA_LINE
       ? event.deltaY * lineHeight
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-        ? event.deltaY * 40
+        ? event.deltaY * pageHeight
         : event.deltaY
 
   volumeWheelRemainder += distance
@@ -681,9 +516,23 @@ async function toggleMute() {
       volumeCommitTimer = null
       pendingVolume = null
     }
+    // A volume PUT already on the wire would otherwise land after the mute and
+    // undo it; wait for it, bounded so a hung request cannot block the button.
+    const deadline = Date.now() + 1000
+    while (volumeRequestInFlight && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
     volumeAuthoritativeUntil = Date.now() + 1000
-    const newVolume = playerState.value.isMuted ? playerState.value.volume || 50 : 0
-    playerState.value.isMuted = !playerState.value.isMuted
+    markVolumeInteracting()
+    const wasMuted = playerState.value.isMuted
+    if (!wasMuted) {
+      // Polling writes the server's 0 back into playerState.volume, so the level
+      // to restore has to live somewhere the poll cannot touch.
+      lastAudibleVolume.value = playerState.value.volume || 50
+    }
+    const newVolume = wasMuted ? lastAudibleVolume.value : 0
+    playerState.value.isMuted = !wasMuted
+    tweenVolumeTo(playerState.value.isMuted ? 0 : newVolume)
     await apiPut('/voice/volume', { volume_percent: newVolume })
   } catch (e: any) {
     error.value = String(e?.message ?? e)
@@ -744,23 +593,6 @@ async function setPlaybackMode(mode: PlaybackMode) {
   }
 }
 
-function toggleQualityMenu() {
-  showQualityMenu.value = !showQualityMenu.value
-}
-
-function updateNeteaseQuality(value: NeteaseQualityLevel) {
-  neteaseQuality.value = setNeteaseQualityLevel(value)
-  showQualityMenu.value = false
-}
-
-function handleDocumentPointerDown(event: PointerEvent) {
-  if (!showQualityMenu.value) return
-  const target = event.target as Node | null
-  if (!target) return
-  if (qualityMenuRef.value?.contains(target)) return
-  showQualityMenu.value = false
-}
-
 async function toggleLike() {
   if (!currentTrack.value) return
   const liked = toggleFavoriteSong({
@@ -771,6 +603,7 @@ async function toggleLike() {
       name: currentTrack.value.album,
       picUrl: currentTrack.value.artwork,
     },
+    dt: playerState.value.duration > 0 ? Math.round(playerState.value.duration * 1000) : undefined,
   })
   isLiked.value = liked
 }
@@ -793,6 +626,8 @@ async function loadPlayerState() {
       authoritativeUntil: volumeAuthoritativeUntil,
     })) {
       playerState.value.volume = Number(state.volume_percent ?? 100)
+      cancelAnimationFrame(volumeTweenFrame)
+      displayVolume.value = Math.round(playerState.value.volume)
     }
     playerState.value.currentTime = Number(state.current_time ?? 0)
     playerState.value.duration = Number(state.duration ?? 0)
@@ -870,26 +705,26 @@ function handleProgressClick(event: MouseEvent) {
 
 onMounted(() => {
   void loadPlayerState()
-  document.addEventListener('pointerdown', handleDocumentPointerDown)
+  void loadEffectsAccess()
   timer = window.setInterval(() => {
     void loadPlayerState()
   }, pollInterval)
 })
 
 onUnmounted(() => {
-  document.removeEventListener('pointerdown', handleDocumentPointerDown)
   if (timer) {
     clearInterval(timer)
     timer = null
-  }
-  if (fxDebounceTimer) {
-    window.clearTimeout(fxDebounceTimer)
-    fxDebounceTimer = null
   }
   if (volumeCommitTimer) {
     window.clearTimeout(volumeCommitTimer)
     volumeCommitTimer = null
   }
+  if (volumeInteractTimer) {
+    window.clearTimeout(volumeInteractTimer)
+    volumeInteractTimer = null
+  }
+  cancelAnimationFrame(volumeTweenFrame)
 })
 </script>
 

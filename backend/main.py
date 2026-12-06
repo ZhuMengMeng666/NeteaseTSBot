@@ -28,6 +28,8 @@ from .bilibili_cache import prune_audio_cache
 from .bilibili_parts import part_metadata, part_ref, read_parts, requested_page
 from .bilibili_errors import BilibiliPlaybackError, bilibili_fallback_error, bilibili_playback_error
 from .bilibili_collections import (
+    CollectionItem,
+    CollectionPreview,
     CollectionRef,
     fetch_collection,
     parse_collection_url,
@@ -2893,7 +2895,9 @@ async def get_voice_fx() -> dict:
 
 
 @app.put("/voice/fx")
-async def set_voice_fx(req: AudioFxUpdateRequest) -> dict:
+async def set_voice_fx(req: AudioFxUpdateRequest, request: Request) -> dict:
+    if settings.audio_fx_admin_only:
+        _require_admin_token(request)
     await voice.set_audio_fx(
         pan=req.pan,
         width=req.width,
@@ -3659,6 +3663,8 @@ def _format_help() -> str:
         "播放|play [song_id|keywords] - play now; no argument plays the first queue item\n"
         "b站 <BV号|视频链接> - 立即播放B站音频\n"
         "点播b站 <BV号|视频链接> - 加入播放队列\n"
+        "合集 <合集链接|合集内视频链接> - 整个合集加入队列\n"
+        "收藏夹 <收藏夹链接|media_id> - 整个收藏夹加入队列\n"
         "队列|queue - show queue\n"
         "歌单|playlist <keywords> / id:<ID> - search Netease playlists or add directly by ID\n"
         "选择|select <number> - add a playlist from the last playlist search\n"
@@ -4163,6 +4169,111 @@ def _finish_bilibili_chat_task(task: asyncio.Task) -> None:
         logger.warning("Bilibili chat task failed: %s", type(task.exception()).__name__)
 
 
+async def _start_chat_bilibili_playback(first_id: int) -> None:
+    """Start the first queued item, superseding whatever is playing."""
+    request_generation = await _begin_play_request(int(first_id))
+    await _clear_pending_play_request(request_generation=request_generation)
+    if await _is_play_request_current(request_generation):
+        await _continue_auto_play(
+            None,
+            repeat_finished=False,
+            preferred_item_id=int(first_id),
+            report_initial_error=True,
+            requested_by="chat",
+        )
+
+
+async def _handle_bilibili_collection_chat(cmd: str, arg: str, reply) -> None:
+    """Queue a whole favourite folder or UGC season from a chat command."""
+    raw = (arg or "").strip()
+    if not raw:
+        await reply(
+            "用法: 合集 <合集链接或合集内视频链接>；收藏夹 <收藏夹链接或 media_id>。"
+        )
+        return
+
+    ref = parse_collection_url(raw)
+    if ref is None and cmd == "bilibili_fav" and raw.isdigit():
+        ref = CollectionRef("fav", int(raw))
+    if ref is None:
+        video_id = _extract_bilibili_video_id(raw)
+        if video_id:
+            try:
+                view = await asyncio.to_thread(_fetch_bilibili_view_sync, video_id)
+            except HTTPException:
+                view = {}
+            pages = view.get("pages") if isinstance(view.get("pages"), list) else []
+            if len(pages) > 1:
+                try:
+                    result = await _enqueue_bilibili_pages(
+                        AddBilibiliQueueRequest(
+                            video_id=video_id,
+                            include_all_pages=True,
+                            title=str(view.get("title") or video_id),
+                            cover_url="",
+                        )
+                    )
+                except HTTPException as exc:
+                    await reply(f"加入分P失败: {exc.detail}")
+                    return
+                message = f"已加入 {result['count']} 个分P"
+                if result.get("skipped"):
+                    message += f"，跳过 {result['skipped']} 个超长视频"
+                try:
+                    await _start_chat_bilibili_playback(int(result["id"]))
+                except HTTPException as exc:
+                    await reply(message + f"，但开始播放失败: {exc.detail}")
+                    return
+                except Exception as exc:
+                    logger.warning("bilibili page playback failed: %s", exc)
+                    await reply(message + "，但开始播放失败。")
+                    return
+                await reply(message + "，已开始播放。")
+                return
+            ref = season_ref_from_view(view)
+    if ref is None:
+        await reply("没有识别出收藏夹或合集，请粘贴 B 站收藏夹 / 合集链接。")
+        return
+
+    cookie = _get_admin_bilibili_cookie_or_none()
+    try:
+        preview = await asyncio.to_thread(
+            fetch_collection, ref, limit=100, cookie=cookie
+        )
+    except HTTPException as exc:
+        await reply(f"读取{'收藏夹' if ref.kind == 'fav' else '合集'}失败: {exc.detail}")
+        return
+    except Exception as exc:
+        logger.warning("bilibili collection chat lookup failed: %s", exc)
+        await reply("读取收藏夹或合集失败，请稍后重试。")
+        return
+
+    if not preview.items:
+        await reply("这个收藏夹或合集里没有可播放的视频。")
+        return
+
+    try:
+        ids, skipped = await asyncio.to_thread(_insert_bilibili_collection_rows, preview)
+    except HTTPException as exc:
+        await reply(str(exc.detail))
+        return
+
+    label = "收藏夹" if preview.kind == "fav" else "合集"
+    message = f"已加入{label}「{preview.title}」 {len(ids)} 个视频"
+    if skipped:
+        message += f"，跳过 {skipped} 个超长视频"
+    try:
+        await _start_chat_bilibili_playback(ids[0])
+    except HTTPException as exc:
+        await reply(message + f"，但开始播放失败: {exc.detail}")
+        return
+    except Exception as exc:
+        logger.warning("bilibili collection playback failed: %s", exc)
+        await reply(message + "，但开始播放失败。")
+        return
+    await reply(message + "，已开始播放。")
+
+
 async def _handle_chat_command(
     invoker_name: str,
     message: str,
@@ -4237,6 +4348,12 @@ async def _handle_chat_command(
         "点歌": "add",
         "b站": "bilibili_play",
         "点播b站": "bilibili_add",
+        "合集": "bilibili_season",
+        "加入合集": "bilibili_season",
+        "点播合集": "bilibili_season",
+        "收藏夹": "bilibili_fav",
+        "加入收藏夹": "bilibili_fav",
+        "点播收藏夹": "bilibili_fav",
         "play": "play",
         "p": "play",
         "播放": "play",
@@ -4293,6 +4410,10 @@ async def _handle_chat_command(
         await voice.send_notice(t, target_mode=int(target_mode))
 
     try:
+        if cmd in {"bilibili_season", "bilibili_fav"}:
+            await _handle_bilibili_collection_chat(cmd, arg, reply)
+            return
+
         if cmd in {"bilibili_play", "bilibili_add"}:
             video_id = _parse_bilibili_chat_video_id(arg)
             if not video_id:
@@ -5037,6 +5158,7 @@ def public_config() -> dict:
         "app_name": settings.web_app_name,
         "app_icon": icon.public_path if asset_path(icon).is_file() else "",
         "log_level": settings.web_log_level,
+        "audio_fx_admin_only": bool(settings.audio_fx_admin_only),
         "music_quality": {
             "netease": {"default": _resolve_enqueue_quality("netease", None), "options": list(NETEASE_QUALITIES)},
             "qqmusic": {"default": _resolve_enqueue_quality("qqmusic", None), "options": list(QQMUSIC_QUALITIES)},
@@ -5503,7 +5625,34 @@ async def _enqueue_bilibili_pages(req: AddBilibiliQueueRequest) -> dict:
     return {'ok': True, 'id': ids[0], 'ids': ids, 'count': len(ids), 'trial': False}
 
 
-def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest) -> CollectionRef:
+def _multi_page_collection_preview(view_data: dict, video_id: str, *, limit: int):
+    """Expand a multi-page video into one item per page."""
+    base = _normalize_bilibili_view_data(view_data, fallback_video_id=video_id)
+    if base is None:
+        return None
+    parts = read_parts(base["video_id"], view_data.get("pages"))
+    items: list[CollectionItem] = []
+    for part in parts[:limit]:
+        metadata = part_metadata(base, part)
+        items.append(
+            CollectionItem(
+                bvid=base["video_id"],
+                title=str(metadata.get("title") or part.name),
+                duration_ms=part.duration_ms,
+                artwork_url=str(base.get("artwork_url") or ""),
+                artist=str(base.get("artist") or ""),
+                track_id=str(metadata.get("track_id") or ""),
+            )
+        )
+    if not items:
+        return None
+    return CollectionPreview(
+        "pages", 0, None, str(base.get("title") or video_id), len(parts), items,
+        len(parts) > len(items),
+    )
+
+
+def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest):
     ref = parse_collection_url(req.url)
     if ref is not None:
         return ref
@@ -5515,6 +5664,11 @@ def _resolve_bilibili_collection_ref(req: AddBilibiliCollectionRequest) -> Colle
             view = _fetch_bilibili_view_sync(video_id)
         except HTTPException:
             view = {}
+        pages = view.get("pages") if isinstance(view.get("pages"), list) else []
+        if len(pages) > 1:
+            preview = _multi_page_collection_preview(view, video_id, limit=200)
+            if preview is not None:
+                return preview
         ref = season_ref_from_view(view)
         if ref is not None:
             return ref
@@ -5527,8 +5681,10 @@ async def _resolve_and_fetch_bilibili_collection(
     cookie = _get_admin_bilibili_cookie_or_none()
 
     def work():
-        ref = _resolve_bilibili_collection_ref(req)
-        return fetch_collection(ref, limit=limit, cookie=cookie)
+        resolved = _resolve_bilibili_collection_ref(req)
+        if isinstance(resolved, CollectionPreview):
+            return resolved
+        return fetch_collection(resolved, limit=limit, cookie=cookie)
 
     return await asyncio.to_thread(work)
 
@@ -5583,21 +5739,21 @@ async def bilibili_collection_resolve(url: str = "", limit: int = 12) -> dict:
     return _bilibili_collection_payload(preview)
 
 
-@app.post("/queue/bilibili/collection")
-async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> dict:
-    limit = max(1, min(int(req.limit or 100), 200))
-    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
-    if not preview.items:
-        raise HTTPException(status_code=404, detail="收藏夹或合集没有可播放视频")
-
+def _insert_bilibili_collection_rows(preview) -> tuple[list[int], int]:
+    """Insert collection rows, skipping videos over the duration limit."""
     rows: list[QueueItem] = []
+    skipped = 0
     for item in preview.items:
-        _ensure_bilibili_duration_allowed(
-            item.duration_ms, video_id=item.bvid, title=item.title
-        )
+        try:
+            _ensure_bilibili_duration_allowed(
+                item.duration_ms, video_id=item.bvid, title=item.title
+            )
+        except HTTPException:
+            skipped += 1
+            continue
         rows.append(
             QueueItem(
-                track_id=f"bilibili:{item.bvid}",
+                track_id=item.track_id or f"bilibili:{item.bvid}",
                 title=item.title,
                 artist=item.artist,
                 album=preview.title,
@@ -5606,12 +5762,24 @@ async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> di
                 source_url="",
             )
         )
-
+    if not rows:
+        raise HTTPException(status_code=400, detail="收藏夹或合集的视频都超过了时长限制")
     with new_session() as session, session.begin():
         session.add_all(rows)
         session.flush()
         ids = [int(row.id) for row in rows]
     _schedule_ts_description_update()
+    return ids, skipped
+
+
+@app.post("/queue/bilibili/collection")
+async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> dict:
+    limit = max(1, min(int(req.limit or 100), 200))
+    preview = await _resolve_and_fetch_bilibili_collection(req, limit=limit)
+    if not preview.items:
+        raise HTTPException(status_code=404, detail="收藏夹或合集没有可播放视频")
+
+    ids, skipped = await asyncio.to_thread(_insert_bilibili_collection_rows, preview)
     logger.info(
         "queued %s videos from bilibili %s %s", len(ids), preview.kind, preview.id
     )
@@ -5623,6 +5791,7 @@ async def add_queue_bilibili_collection(req: AddBilibiliCollectionRequest) -> di
         "total": preview.total,
         "truncated": preview.truncated,
         "count": len(ids),
+        "skipped": skipped,
         "ids": ids,
         "id": ids[0],
     }

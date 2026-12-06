@@ -361,6 +361,25 @@ async function enqueueBilibiliCollection() {
   if (!url) return
   collectionBusy.value = true
   try {
+    const preview = collectionPreview.value
+    if (preview?.kind === 'pages' && preview?.items?.length) {
+      const videoId = String(preview.items[0].video_id || '')
+      const res = await apiPost<any>('/queue/bilibili', {
+        video_id: videoId,
+        include_all_pages: true,
+        title: preview.title || videoId,
+        artist: '',
+        album: '',
+        play_now: false,
+        cover_url: '',
+      })
+      status.value = `已加入 ${res.count} 个分P`
+      collectionStatus.value = `已入队 #${res.id} 起共 ${res.count} 条`
+      setTimeout(() => {
+        status.value = ''
+      }, 4000)
+      return
+    }
     const res = await apiPost<any>('/queue/bilibili/collection', { url, limit: 100 })
     const suffix = res.truncated ? '，已按上限截断' : ''
     status.value = `已加入 ${res.count} 个视频（${res.title}${suffix}）`
@@ -1165,8 +1184,8 @@ onMounted(() => {
                         :alt="getSongTitle(song)"
                         class="w-full h-full object-cover"
                       />
-                      <div v-else class="w-full h-full bg-gradient-to-br from-blue-100 to-indigo-100 flex items-center justify-center">
-                        <Music :size="16" class="text-blue-400" />
+                      <div v-else class="w-full h-full bg-blue-50 text-blue-600 flex items-center justify-center">
+                        <Music :size="16" />
                       </div>
                       <div 
                         class="absolute inset-0 bg-black/10 opacity-0 group-hover/cover:opacity-100 flex items-center justify-center transition-all cursor-pointer backdrop-blur-[1px]"
