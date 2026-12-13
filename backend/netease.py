@@ -8,6 +8,20 @@ import httpx
 from .config import settings
 
 
+# Match NeteaseCloudMusicApi's desktop profile for the v1 playback request.
+# The API forwards its `ua` query option to NetEase as the User-Agent.
+#
+# This is an upstream contract, not something this repository can enforce:
+# the unit tests below only prove the `ua` parameter is sent, so a deployed
+# image that ignores it fails silently (standard quality answers -460 again).
+# Verified manually against NeteaseCloudMusicApi 4.32.0 on 2026-12-10; pin
+# TSBOT_NCM_API_IMAGE when relying on it.
+_DESKTOP_PLAYBACK_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.0.18.203152"
+)
+
+
 class NeteaseClient:
     def __init__(self) -> None:
         self._base = settings.netease_api_base.rstrip("/")
@@ -54,6 +68,7 @@ class NeteaseClient:
             "id": song_id,
             "level": level,
             "timestamp": int(time.time() * 1000),
+            "ua": _DESKTOP_PLAYBACK_USER_AGENT,
         }
         return await self._get("/song/url/v1", params=params, cookie=self._ensure_pc_os_cookie(cookie))
 

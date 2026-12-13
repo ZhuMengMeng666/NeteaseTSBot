@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { apiGet } from '../api'
+import { useI18n } from '../i18n'
+
+const { bi } = useI18n()
 
 export interface LyricLine {
   time: number
@@ -37,12 +40,17 @@ const isUserScrolling = ref(false)
 let scrollTimeout: number | null = null
 let programmaticScrollUntil = 0
 
+const safeCurrentTime = computed(() => {
+  const val = Number(props.currentTime)
+  return Number.isFinite(val) ? Math.max(0, val) : 0
+})
+
 // Find current lyric line (props.currentTime is in seconds).
 const currentLineIndex = computed(() => {
   if (!lyrics.value.length) return -1
   let index = -1
   for (let i = 0; i < lyrics.value.length; i++) {
-    if (lyrics.value[i].time <= props.currentTime) {
+    if (lyrics.value[i].time <= safeCurrentTime.value) {
       index = i
     } else {
       break
@@ -58,7 +66,7 @@ function lineSweepProgress(index: number): number {
   if (!line) return 0
   const nextLine = lyrics.value[index + 1]
   const span = nextLine ? Math.max(0.8, nextLine.time - line.time) : 6
-  return Math.max(0, Math.min(1, (props.currentTime - line.time) / span))
+  return Math.max(0, Math.min(1, (safeCurrentTime.value - line.time) / span))
 }
 
 function parseTimeToSeconds(timeStr: string): number {
@@ -110,8 +118,13 @@ async function loadLyrics(trackId: number | string) {
 }
 
 function scrollToCurrentLine(behavior: ScrollBehavior = 'smooth') {
-  if (currentLineIndex.value < 0 || !lyricsContainer.value || isUserScrolling.value) return
+  if (!lyricsContainer.value || isUserScrolling.value) return
   const container = lyricsContainer.value
+  if (currentLineIndex.value < 0) {
+    programmaticScrollUntil = Date.now() + (behavior === 'auto' ? 120 : 950)
+    container.scrollTo({ top: 0, behavior })
+    return
+  }
   const linesWrapper = container.children[0]
   if (!linesWrapper) return
   const currentLine = linesWrapper.children[currentLineIndex.value] as HTMLElement | undefined
@@ -306,7 +319,7 @@ function getLineStyle(index: number) {
 <template>
   <div class="flex h-full flex-col">
     <div v-if="showHeader" class="flex-shrink-0 border-b border-gray-200 p-4">
-      <h3 class="text-lg font-semibold text-gray-900">歌词</h3>
+      <h3 class="text-lg font-semibold text-gray-900">{{ bi('歌词', 'Lyrics') }}</h3>
     </div>
 
     <div class="relative min-h-0 flex-1 overflow-hidden">
@@ -328,15 +341,15 @@ function getLineStyle(index: number) {
 
       <div v-else-if="error" class="flex h-full items-center justify-center p-4">
         <div class="text-center">
-          <div :class="isDarkSurface ? 'text-white/85' : 'text-gray-600'" class="mb-2">无法加载歌词</div>
+          <div :class="isDarkSurface ? 'text-white/85' : 'text-gray-600'" class="mb-2">{{ bi('无法加载歌词', 'Unable to load lyrics') }}</div>
           <div :class="isDarkSurface ? 'text-white/60' : 'text-gray-400'" class="text-sm">{{ error }}</div>
         </div>
       </div>
 
       <div v-else-if="!lyrics.length" class="flex h-full items-center justify-center">
         <div :class="isDarkSurface ? 'text-white/75' : 'text-gray-600'" class="text-center">
-          <div class="mb-2">暂无歌词</div>
-          <div :class="isDarkSurface ? 'text-white/50' : 'text-gray-400'" class="text-sm">该歌曲暂时没有歌词信息</div>
+          <div class="mb-2">{{ bi('暂无歌词', 'No lyrics') }}</div>
+          <div :class="isDarkSurface ? 'text-white/50' : 'text-gray-400'" class="text-sm">{{ bi('该歌曲暂时没有歌词信息', 'No lyrics are available for this track yet') }}</div>
         </div>
       </div>
 

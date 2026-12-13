@@ -541,6 +541,7 @@ curl -X POST "http://127.0.0.1:8009/external/queue" \
 | `swap_lr` | boolean | 左右声道互换 |
 | `bass_db` | number | 低频增益 |
 | `reverb_mix` | number | 混响比例 |
+| `preset` | string | 一键音效预设：`none`、`bass_boost`、`nightcore`、`slowed_reverb`、`8d`、`karaoke`、`vaporwave` |
 
 ### 5.3 `POST /voice/seek`
 
@@ -1008,6 +1009,50 @@ curl -X POST "http://127.0.0.1:8009/external/queue" \
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `session_id` | string | 是 | `POST /admin/bilibili/qr/start` 返回的登录会话 ID |
+
+## 11.5 扩展功能接口（特性开关 / 队列清单 / 上传 / 分享解析 / QQ 续期 / Jellyfin / 酷狗）
+
+| 方法 | 路径 | 需要管理员会话 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/features` | 否 | 查询可选功能开关（`saved_queues_enabled`、`upload_media_enabled`、`jellyfin_enabled`、`kugou_enabled` 等） |
+| `GET` | `/saved-queues` | 否 | 列出所有已存队列清单 |
+| `POST` | `/saved-queues` | 否 | 保存当前播放队列（`{"name":"...","overwrite":true}`，自动跳过临时上传项） |
+| `POST` | `/saved-queues/{id}/load` | 否 | 加载已存清单（`{"mode":"replace"\|"append","auto_play":true}`） |
+| `DELETE` | `/saved-queues/{id}` | 否 | 删除指定已存队列清单 |
+| `GET` | `/upload/media` | 否 | 列出当前有效的临时上传音视频 |
+| `POST` | `/upload/media` | 否 | 原始二进制流上传本地音视频（查询参数 `filename`、`action=play\|next\|queue`，视频自动通过 FFmpeg 抽取音轨） |
+| `DELETE` | `/upload/media/{upload_id}` | 否 | 删除临时上传文件 |
+| `GET` | `/events` | 否 | Server-Sent Events（SSE）实时状态流（推送 `status`/`queue`/`fx`/`features` 变更） |
+| `GET` / `PUT` / `DELETE` | `/voice/sleep-timer` | 否 | 查询/设置/取消睡眠定时器（`{"mode":"after_track"}` 或 `{"mode":"minutes","minutes":30}`） |
+| `POST` | `/queue/deduplicate` | 否 | 一键去除队列重复曲目（优先保留当前播放项） |
+| `POST` | `/queue/shuffle-order` | 否 | 随机打乱当前队列排序（保持当前播放项在队首） |
+| `GET` | `/history/stats` | 否 | 听歌统计看板数据（查询参数 `days=30`，`0` 为全部：Top 10 曲目、点歌榜、音源占比、24 小时分布） |
+| `GET` | `/admin/cache` | 是 | 查询 B 站 / yt-dlp / 临时上传缓存占用与运行状态（驱动、连接态、SSE 客户端数） |
+| `POST` | `/admin/cache/clear` | 是 | 清理指定缓存（`{"target":"bilibili"\|"ytdlp"\|"uploads"\|"all"}`，自动保护当前播放与队列引用文件） |
+| `GET` | `/features` | 否 | 查询后端各音源（`netease_enabled`/`qqmusic_enabled`/`bilibili_enabled`/`kugou_enabled`/`jellyfin_enabled`/`ytdlp_enabled`/`direct_url_enabled`/`local_music_enabled`/`spotify_bridge_enabled`）与扩展开关（队列清单、拖拽上传、等级系统、自动播报、头像/简介同步等）状态 |
+| `POST` | `/resolve/share` | 否 | 解析 App 分享文案或短链（`{"text":"...","enqueue":true,"play_now":true}`），支持网易云/QQ/B站/酷狗/YouTube/Spotify |
+| `GET` | `/admin/commands` | 是 | 获取全部聊天指令目录、前缀策略与自定义启用/别名覆盖 |
+| `PUT` | `/admin/commands` | 是 | 在 Web 上配置全局/Discord 前缀、前缀强制开关、单指令启用状态与自定义别名（支持 `{"reset":true}` 重置） |
+| `POST` | `/admin/qqmusic/refresh` | 是 | 手动触发一次 QQ 音乐托管凭据续期，并返回最新 `session` 状态 |
+| `GET` | `/jellyfin/status` | 否 | 查询 Jellyfin 启用与连接配置状态 |
+| `GET` | `/jellyfin/overview` | 否 | 获取 Jellyfin 曲库统计、专辑与歌单列表 |
+| `GET` | `/jellyfin/search` | 否 | 搜索 Jellyfin 歌曲（`keywords`、`limit`） |
+| `GET` | `/jellyfin/albums/{album_id}/tracks` | 否 | 获取 Jellyfin 专辑曲目 |
+| `GET` | `/jellyfin/playlists/{playlist_id}/tracks` | 否 | 获取 Jellyfin 歌单曲目 |
+| `GET` | `/jellyfin/mix/{item_id}` | 否 | 获取 Jellyfin Instant Mix 电台推荐曲目 |
+| `GET` | `/jellyfin/image/{item_id}` | 否 | 后端代理获取 Jellyfin 封面图（隐藏 API Key） |
+| `POST` | `/queue/jellyfin` | 否 | 将 Jellyfin 歌曲加入队列或立即播放 |
+| `POST` | `/admin/jellyfin/test` | 是 | 测试 Jellyfin 服务器连接与鉴权 |
+| `GET` | `/kugou/search` | 否 | 酷狗直连搜索（`keywords`、`limit`、`page`） |
+| `GET` | `/kugou/playlists` | 否 | 获取酷狗推荐歌单 |
+| `GET` | `/kugou/playlists/{playlist_id}/songs` | 否 | 获取酷狗歌单歌曲 |
+| `GET` | `/kugou/fm` | 否 | 获取酷狗私人电台 FM 曲目 |
+| `POST` | `/queue/kugou` | 否 | 将酷狗歌曲加入队列或立即播放 |
+| `GET` | `/admin/kugou/status` | 是 | 查询酷狗后台登录态 |
+| `GET` | `/admin/kugou/qr/key` | 是 | 生成酷狗登录二维码（含 `qr_image_base64` 与 `qr_url`） |
+| `POST` | `/admin/kugou/qr/check` | 是 | 轮询酷狗扫码状态（JSON 请求体 `{"key":"..."}`）并在确认后持久化 Cookie |
+| `POST` | `/admin/kugou/cookie` | 是 | 手动写入酷狗后台 Cookie |
+| `DELETE` | `/admin/kugou/cookie` | 是 | 清除酷狗后台 Cookie |
 
 ## 12. 常见调用流程
 

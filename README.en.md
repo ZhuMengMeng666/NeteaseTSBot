@@ -4,11 +4,11 @@
 
 <h1>TSBot</h1>
 
-<p><strong>TeamSpeak 3 / 6 Multi-Platform Music Bot</strong></p>
+<p><strong>Self-Hosted TeamSpeak 3 / 6 &amp; Discord Multi-Source Music Bot</strong></p>
 
 <p>
-Listen together in your TeamSpeak channel via chat commands or a Web console.<br />
-Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, synchronized lyrics, fullscreen player layouts, and prebuilt Docker images.
+Stream <b>Netease, QQ Music, Kugou Direct, Jellyfin, Bilibili, YouTube (yt-dlp), Direct Radio URLs, Local Audio &amp; Drag-and-Drop Temp Uploads</b> via chat commands or a bilingual EN/ZH Web console,<br />
+with voice ducking, empty-channel auto-pause, saved queues, synced lyrics, 5 switchable panoramic player layouts, 16 themes, live stereo FX &amp; multi-arch Docker / NAS templates.
 </p>
 
 <p>
@@ -18,12 +18,18 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
   <a href="https://github.com/yichen11818/NeteaseTSBot/actions/workflows/checks.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/yichen11818/NeteaseTSBot/checks.yml?branch=main&style=flat-square&label=CI" alt="CI" />
   </a>
+  <a href="https://hub.docker.com/r/yumi118/neteasetsbot-backend">
+    <img src="https://img.shields.io/docker/pulls/yumi118/neteasetsbot-backend?style=flat-square&logo=docker&logoColor=white&label=Docker%20Pulls&color=0ea5e9" alt="Docker Pulls" />
+  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" />
   </a>
-  <img src="https://img.shields.io/badge/platform-Linux-informational?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/platform-Linux%20amd64%20%7C%20arm64-informational?style=flat-square" alt="Platform" />
   <a href="https://github.com/yichen11818/NeteaseTSBot/stargazers">
     <img src="https://img.shields.io/github/stars/yichen11818/NeteaseTSBot?style=flat-square&color=f59e0b" alt="Stars" />
+  </a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions">
+    <img src="https://img.shields.io/badge/community-Discussions-8b5cf6?style=flat-square" alt="Discussions" />
   </a>
   <a href="CONTRIBUTING.md">
     <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs Welcome" />
@@ -34,20 +40,22 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 </p>
 
 <p>
-  <a href="https://yichen11818.github.io/NeteaseTSBot/">Live Demo</a> ·
+  <a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Live Demo</a> ·
   <a href="#preview">Preview</a> ·
+  <a href="#comparison">Comparison</a> ·
   <a href="#quick-deploy">Quick Deploy</a> ·
   <a href="#features">Features</a> ·
   <a href="#teamspeak-chat-commands">Chat Commands</a> ·
   <a href="#multi-server-deployment">Multi-Server</a> ·
   <a href="docs/API.md">API Docs</a> ·
-  <a href="#contributors-and-thanks">Contribute</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions">Discussions</a> ·
   <a href="https://github.com/yichen11818/NeteaseTSBot/issues/new/choose">Issues</a>
 </p>
 
 <p>
-  <b>v1.2.0 Released</b> (<a href="docs/releases/v1.2.0.md">Release Notes</a>) ·
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">Try the Live Demo →</a></b> (No installation needed; simulated search, playlists, and bilingual timed lyrics without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
+  <b>v1.4.1 Released</b> (<a href="docs/releases/v1.4.1.md">Release Notes</a>) ·
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/?lang=en">Try the Live Demo →</a></b> (No installation needed; simulated aggregated multi-source search, playlists, universal sources, and 7-locale UI without real audio · <a href="docs/DEMO.md">Demo Guide</a>)
 </p>
 
 </div>
@@ -56,10 +64,12 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 
 ## Preview
 
+> Captured from a live self-hosted deployment (TeamSpeak Server + `voice-service` + `backend` + `web` + native TeamSpeak desktop client). All 5 fullscreen layouts are **independent, switchable themes**—not stitched screenshots.
+
 <div align="center">
-  <img src="docs/screenshots/v1.2/player-amll.png" alt="TSBot Fullscreen Player - Lyric Sweep (AMLL Liquid Glass)" />
+  <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot Fullscreen Player - Lyric Sweep (AMLL Liquid Glass)" />
   <br />
-  <sub><b>Fullscreen Player · Lyric Sweep (AMLL Liquid Glass)</b> — Dynamic gradient flow backdrop and centered bilingual lyrics</sub>
+  <sub><b>Fullscreen Player · Lyric Sweep (AMLL Liquid Glass)</b> — Dynamic gradient flow backdrop, frosted transport bar, and depth-blurred lyrics</sub>
 </div>
 
 <br />
@@ -67,22 +77,22 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-studio.png" alt="Ambient Studio Drawer" /><br />
-      <sub><b>Ambient Studio Drawer</b>: 4 dynamic backdrops, 24 presets, cover palette extraction, and live parameters</sub>
+      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="Vinyl Turntable, Aurora Backdrop & Ambient Studio" /><br />
+      <sub><b>Vinyl Turntable + Ambient Studio</b>: spinning disc, tonearm, Aurora shader, and live controls</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-vinyl.png" alt="Vinyl Player & Aurora Backdrop" /><br />
-      <sub><b>Vinyl Turntable · Aurora Backdrop</b>: spinning disc, tonearm, and high-contrast dark lyrics</sub>
+      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi Cassette Deck, Clear Sky & Real-Time Audio FX" /><br />
+      <sub><b>Hi-Fi Cassette Deck + Audio FX</b>: dual tape reels, 14-segment L/R VU meter, and live channel EQ/FX</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-cassette.png" alt="Hi-Fi Cassette Deck & Clear Sky Backdrop" /><br />
-      <sub><b>Hi-Fi Cassette Deck · Clear Sky</b>: dual tape reels and 14-segment stereo L/R VU meter</sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="TSBot inside the native TeamSpeak desktop client" /><br />
+      <sub><b>Native TeamSpeak Client</b>: channel presence, web-uploaded bot avatar, and live client bio</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-split-fx.png" alt="Split Layout & Audio Effects Popover" /><br />
-      <sub><b>Split Layout · Audio Effects</b>: blurred cover backdrop and frosted glass FX controls</sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-channel-chat.webp" alt="In-channel TeamSpeak chat commands" /><br />
+      <sub><b>In-Channel Chat Control</b>: queue songs directly via <code>play</code> / <code>yt</code> / <code>url</code> / <code>local</code></sub>
     </td>
   </tr>
 </table>
@@ -90,28 +100,47 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-queue.png" alt="Web Console Queue (Light Theme)" /><br />
-      <sub><b>Queue View · Default Light</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="Bilibili multi-P, collections, and favorites search" /><br />
+      <sub><b>Bilibili Search · Multi-P / Collections</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-themes-ember.png" alt="16 Console Themes (Ember)" /><br />
-      <sub><b>Theme Gallery · 16 Themes (Ember)</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-queue.webp" alt="Cross-platform mixed playback queue" /><br />
+      <sub><b>Mixed Queue · Live Player Bar</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-themes-sunset.png" alt="Sunset Dark Theme & Audio Effects Popover" /><br />
-      <sub><b>Dark Theme + Audio FX (Sunset)</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-themes-sunset.webp" alt="16 Accessible Console Themes (Sunset)" /><br />
+      <sub><b>Theme Gallery · 16 Themes (Sunset)</b></sub>
     </td>
   </tr>
 </table>
 
 <details>
-<summary>📱 View Mobile Player Screenshot</summary>
+<summary>🖼️ View more live screenshots (Multi-source search / Web Settings / WebSpeak / Mobile)</summary>
+
+<br />
+
+<table>
+  <tr>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/console-search-multi.webp" alt="Unified multi-platform search" /><br />
+      <sub><b>Unified Search (Netease / QQ / Bilibili)</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/console-settings-ts.webp" alt="Web system settings and avatar upload" /><br />
+      <sub><b>Web Settings · Hot Reconnect</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/ts3-webspeak-live.webp" alt="WebSpeak browser client session" /><br />
+      <sub><b>Listening via WebSpeak Browser Client</b></sub>
+    </td>
+  </tr>
+</table>
 
 <div align="center">
   <br />
   <img src="docs/screenshots/v1.2/player-mobile.png" width="280" alt="TSBot Mobile Fullscreen Player" />
   <br />
-  <sub><b>Mobile Fullscreen Player</b> — bottom-docked transport bar and centered demo pill</sub>
+  <sub><b>Mobile Fullscreen Player</b> — bottom-docked transport bar and responsive layout</sub>
 </div>
 
 </details>
@@ -120,15 +149,29 @@ Supports <b>Netease Cloud Music, QQ Music, and Bilibili audio</b> with queues, s
 
 | Area | Overview |
 | --- | --- |
-| **TeamSpeak Voice** | Standalone Rust `voice-service` connects natively to **TS3 / TS6** channels for stereo playback and text chat control |
-| **3 Music Sources** | **Netease Cloud Music** (external `NeteaseCloudMusicApi`), **QQ Music** (built-in), and **Bilibili Audio** (built-in: multi-P, collections, favorites, AI subtitles) |
+| **TeamSpeak Voice** | Standalone Rust `voice-service` connects natively to **TS3 / TS6** channels for stereo playback, text chat control, optional **Voice Ducking** (smooth Attack/Hold/Release), and **Empty-Channel Auto-Pause / Resume** |
+| **Multi-Platform Sources** | **Netease Cloud Music** (external `NeteaseCloudMusicApi`), **QQ Music** (built-in + 24h managed auto-renewal), **Kugou Direct** (built-in zero-container adapter + KRC lyrics), **Jellyfin** (optional personal music library), and **Bilibili Audio** (built-in: multi-P, collections, favorites, AI subtitles) |
 | **Fullscreen Player** | **5 switchable layouts** (Split / Stage / Lyric Sweep / Vinyl / Cassette) + **4 dynamic GL/Canvas backdrops** + **24 presets** + **OKLab cover palette extraction** |
-| **16 Accessible Themes** | **8 light & 8 dark** WCAG-verified console themes, adaptive 4-bar waveform `BrandLogo`, docked sidebar, and full-width bottom player bar |
-| **Playback & Audio FX** | 4-mode cycling, wheel volume control with rolling readout, and matching frosted glass Audio Effects popover (with `audio_fx_admin_only` lock) |
+| **16 Accessible Themes & i18n** | **8 light & 8 dark** WCAG-verified console themes, **full English & Chinese UI (`?lang=en` + auto-detect)**, adaptive 4-bar waveform `BrandLogo` |
+| **Universal Sources & Share Links** | Built-in **`yt-dlp`**, **direct audio / radio URLs** (SSRF-guarded), **local music library**, optional **Web drag-and-drop audio/video temp upload** (auto audio extraction & auto-cleanup), plus **App share copy / short-link auto-resolution** & chat `!play #N` |
+| **Saved Queues & Auto-Resume** | Optional **Saved Queues** (Web UI + `!save` / `!load [-a]` / `!queues`) and **Auto-Resume Queue on Startup** |
+| **Optional Discord Driver** | Drop-in gRPC voice service via `docker-compose.discord.yml` with mandatory **DAVE E2EE** (`discord.py >= 2.7` + `davey`), native `/slash` commands, in-place interactive Embed player cards, auto-join, empty-channel pause/leave, and voice channel status |
+| **NAS & Panel App Stores** | Ready-to-import packages for **1Panel, CasaOS / ZimaOS, Unraid, fnOS, Synology & Portainer** in [deploy/appstores/](deploy/appstores/README.md) |
+| **Playback, Presets & Loudnorm** | 4-mode cycling, wheel volume, Web-customizable chat command prefixes & aliases, frosted Audio FX popover with 7 one-click presets (Nightcore / Slowed+Reverb / 8D / Bass / Karaoke / Vaporwave), optional EBU R128 Loudnorm, Spotify link bridge, and YouTube SponsorBlock |
 | **Multi-Server Gateway** | Manage multiple independent bots from one Compose project and one Web entry point with per-server cookies, health checks, and log rotation |
 | **External API** | Stable `/external/*` endpoints (search, queue, status, history, replay) backed by OpenAPI docs |
 
-> Release history: [v1.2.0 Themes & Fullscreen Player](docs/releases/v1.2.0.md) · [v1.1.0 Bilibili & Playback Modes](docs/releases/v1.1.0.md) · [v1.0.0 Initial Release](docs/releases/v1.0.0.md)
+> Release history: [CHANGELOG.md](CHANGELOG.md) · [v1.4.1 7-Locale i18n, Aggregated Search, Web Power Suite & Settings Toggles](docs/releases/v1.4.1.md) · [v1.4.0 Voice Behavior, Jellyfin/Kugou/Spotify, Web Commands, Discord Upgrade & FX Presets](docs/releases/v1.4.0.md) · [v1.3.1 1Panel/CasaOS Template Fixes](docs/releases/v1.3.1.md) · [v1.3.0 Universal Sources, EN/ZH i18n, Discord & ARM64](docs/releases/v1.3.0.md) · [v1.2.0 Themes & Fullscreen Player](docs/releases/v1.2.0.md) · [v1.1.0 Bilibili & Playback Modes](docs/releases/v1.1.0.md) · [v1.0.0 Initial Release](docs/releases/v1.0.0.md)
+
+## Comparison
+
+| Dimension | TSBot (NeteaseTSBot) | Legacy `TS3AudioBot` + Plugins |
+| --- | --- | --- |
+| **Architecture** | Decoupled Rust voice (`gRPC`) + FastAPI backend + Vue 3 web console | Tightly coupled core, plugins, and music API versions |
+| **TS3 / TS6 Support** | Native Rust voice client (no legacy C++ SDK), works on TS3 & TS6 | Often requires extra patches or legacy runtime wrappers |
+| **Music Sources** | **Built-in** QQ Music & Bilibili (multi-P / collections / favorites / AI subtitles) + pluggable Netease API | Relies on third-party plugins prone to abandonment |
+| **UX & Visuals** | Chat commands + Web console, 16 themes, Vinyl/Cassette/AMLL fullscreen player, live audio FX | Mostly text-command driven without synced lyrics or Web FX |
+| **Multi-Server & Ops** | Full Web settings, QR logins, hot reconnect, single-entry multi-server gateway | Manual config files and separate unmanaged processes |
 
 <a id="start-with-prebuilt-docker-images"></a>
 
@@ -145,9 +188,20 @@ cp tsbot.env.example tsbot.env
 Replace `TSBOT_COOKIE_KEY` in `tsbot.env` with your own random key (`openssl rand -hex 32`), then start the prebuilt containers:
 
 ```bash
+# Default TeamSpeak stack (built-in yt-dlp, Local, Direct URL, QQ Music & Bilibili; includes restart & log rotation)
 docker compose -f docker-compose.prebuilt.yml up -d
+
+# Optional: switch voice driver to Discord (supports mandatory DAVE E2EE)
+# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
+
+# Optional: also start a bundled NeteaseCloudMusicApi container (binaryify/netease_cloud_music_api)
+# docker compose -f docker-compose.prebuilt.yml --profile netease up -d
+# (Then set Netease API URL to http://ncm-api:3000/ in Web system settings)
+
 docker compose -f docker-compose.prebuilt.yml ps
 ```
+
+> **NAS & Server Panel Users** (1Panel, CasaOS / ZimaOS, Unraid, fnOS, Synology, Portainer): skip `git clone` and use the ready-made templates under [deploy/appstores/](deploy/appstores/README.md). Drop audio files into `./music` (mounted read-only at `/app/music`) to browse & play locally.
 
 1. Open `http://<server-address>:8080`.
 2. Read the initial password from `logs/initial-admin-password.txt` on the host, sign in as `admin`, and change the password.
@@ -184,14 +238,28 @@ This project does **not** directly call Netease official APIs; instead, it forwa
 # Option A: start directly with npx
 npx NeteaseCloudMusicApi@latest
 
-# Option B: use Docker (common image: binaryify/neteasecloudmusicapi)
-# docker run -d --name ncm-api -p 3000:3000 binaryify/neteasecloudmusicapi
+# Option B: use Docker (or pass --profile netease to docker-compose.prebuilt.yml)
+# docker run -d --name ncm-api -p 3000:3000 binaryify/netease_cloud_music_api:latest
 ```
 
-#### QQ Music (Built-in)
+#### QQ Music (Built-in + Managed Auto-Renewal)
 
 - Search, track details, playlists, lyrics, album/artist/MV metadata, and stream resolution are built directly into the backend.
 - Play URLs and user playlists usually require an admin QQ Music cookie, configurable via QR login in the Web console or `/admin/qqmusic/*`.
+- **Managed Auto-Renewal Panel**: QR authorization stores OAuth renewal credentials to automatically refresh every 24h (or before expiry), displaying live renewal state (`scheduled` / `retrying` / `reauth_required` / `cookie_only`), timestamps, and a manual **Refresh Now** trigger.
+
+#### Kugou Music (Built-in Direct Adapter)
+
+- Self-contained pure-Python Kugou direct adapter (no external API container required) supporting search, playback, recommended playlists, Personal FM, KRC XOR+zlib lyric decoding to LRC, and optional QR / Cookie login.
+
+#### Jellyfin Personal Music Library (Optional)
+
+- Enable under **System settings → Jellyfin** with either **API Key + User ID** or **Username & Password** auth and a built-in **Test Connection** button.
+- Supports track search, album/playlist browsing, Instant Mix radio, direct or transcoded streaming, synced lyrics, proxied cover art (keeping API keys hidden from browsers), and playback progress reporting.
+
+#### Drag-and-Drop Temporary Media Upload (Optional)
+
+- Enable under **System settings → Queue & Uploads** to upload local audio or video files directly from the Search view (videos automatically extract their audio stream via FFmpeg; supports Play Now / Play Next / Append) with automatic temporary file cleanup once finished or removed from the queue.
 
 #### Bilibili Audio (Built-in)
 
@@ -210,7 +278,10 @@ Commands accept Chinese or English and an optional `!` prefix. The Netease playl
 | `歌单 id:<ID>` | `playlist id:<ID>` | Import a Netease playlist directly by positive integer ID (`playlist id:123456789`). |
 | `选择 <编号>` | `select <number>` | Queue playable tracks from your latest playlist search and start playing if idle. |
 | `播放` | `play` | With no arguments, start playing the first track in the queue. |
-| `播放 <ID或关键词>` | `play <ID or keywords>` | Search and immediately play a matching Netease track. |
+| `播放 <ID/关键词/分享链接/#序号>` | `play <ID / keywords / share URL / #N>` | Search and immediately play; supports pasting Netease / QQ / Bilibili / Kugou app share copy or short links (`163cn.tv`, `c*.y.qq.com`, `b23.tv`, `t*.kugou.com`), or `#1`–`#10` from recent chat search results. |
+| `搜索 [-n\|-q\|-k\|-j] <关键词>` | `search [-n\|-q\|-k\|-j] <keywords>` | Search across Netease / QQ / Kugou / Jellyfin and cache results for `#N` selection; long replies are automatically chunked safely by UTF-8 byte length. |
+| `酷狗 <关键词>` / `jellyfin <关键词>` | `kg <keywords>` / `jf <keywords>` | Search & play directly from Kugou or Jellyfin (`kgadd` / `jfadd` to enqueue without interrupting). |
+| `保存队列 <名称>` / `加载队列 [-a] <名称>` / `队列清单` | `save <name>` / `load [-a] <name>` / `queues` | Save current queue, replace or append (`-a`) a saved queue, or list saved queues (when Saved Queues is enabled). |
 | `清空` | `clear` | Clear the queue, stop current playback, cancel loading tracks, and reset shuffle history. |
 | `随机` / `随机播放` | `random` / `shuffle` | Switch to shuffle mode; starts a random queued track if idle. |
 | `顺序` / `顺序播放` | `order` | Switch back to in-order playback. |
@@ -275,6 +346,8 @@ TSBot decouples **voice streaming** (`voice-service` over gRPC) from **music ada
 | [docs/levels.md](docs/levels.md) | Optional TeamSpeak user levels & permissions (PR #19) |
 | [web/README.md](web/README.md) | Frontend architecture, dev proxy, and build scripts |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Contribution guidelines & starter tasks |
+| [CHANGELOG.md](CHANGELOG.md) | Release history index |
+| [SECURITY.md](SECURITY.md) | Security model, secrets handling & vulnerability reporting |
 
 <a id="quick-start-recommended"></a>
 
@@ -372,7 +445,8 @@ make all
   <b>🌟 推荐项目 / Related Project</b><br><br>
   <a href="https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak">
     <img src="https://gh-card.dev/repos/EchoSixHIYA/WebSpeak-client-for-TeamSpeak.svg?fullname=true" alt="WebSpeak-client-for-TeamSpeak" />
-  </a>
+  </a><br />
+  <sub><a href="https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak">EchoSixHIYA/WebSpeak-client-for-TeamSpeak</a> — Open-source TeamSpeak Web Client</sub>
 </p>
 
 ## Docker Deployment
@@ -418,8 +492,8 @@ Compose runs 3 services by default:
 # Docker Hub (default latest)
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# Pin a release tag, for example v1.2.0
-TSBOT_IMAGE_TAG=v1.2.0 docker compose -f docker-compose.prebuilt.yml up -d
+# Pin a release tag, for example v1.4.1
+TSBOT_IMAGE_TAG=v1.4.1 docker compose -f docker-compose.prebuilt.yml up -d
 
 # Switch to GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \
@@ -432,11 +506,13 @@ Image naming format (default Docker Hub namespace is `yumi118`; current GHCR own
 - `docker.io/<namespace>/neteasetsbot-backend:<tag>`
 - `docker.io/<namespace>/neteasetsbot-web:<tag>`
 - `docker.io/<namespace>/neteasetsbot-voice-service:<tag>`
+- `docker.io/<namespace>/neteasetsbot-discord-voice:<tag>` (optional Discord DAVE E2EE driver)
 - `ghcr.io/<owner>/neteasetsbot-backend:<tag>`
 - `ghcr.io/<owner>/neteasetsbot-web:<tag>`
 - `ghcr.io/<owner>/neteasetsbot-voice-service:<tag>`
+- `ghcr.io/<owner>/neteasetsbot-discord-voice:<tag>` (optional)
 
-> Notes: GitHub **Packages** only lists GHCR images; seeing **3 separate repositories** (`backend`, `web`, `voice-service`) is expected; GitHub **Releases** also ships `tsbot-<version>-linux-amd64.tar.gz` and `SHA256SUMS.txt` (from v1.0.0, containing tracked sources, multi-server tools, compiled Voice binary, and Web assets — see [HOWTOSTART.md](HOWTOSTART.md)).
+> Notes: The publish workflow builds multi-arch images for `linux/amd64` and `linux/arm64` starting with **`v1.3.0`** and `latest` (`v1.2.0` and earlier tags are `amd64` only). GitHub **Packages** only lists GHCR images; seeing **4 separate repositories** (`backend`, `web`, `voice-service`, `discord-voice`) is expected; GitHub **Releases** also ships `tsbot-<version>-linux-amd64.tar.gz` and `SHA256SUMS.txt` (from v1.0.0, containing tracked sources, multi-server tools, compiled Voice binary, and Web assets — see [HOWTOSTART.md](HOWTOSTART.md)).
 
 ## Default Ports & Logging
 
@@ -533,8 +609,9 @@ Thank you to everyone who has contributed code, docs, proposals, bug reports, an
 | [@yichen11818](https://github.com/yichen11818) | Project creation and maintenance, core features, deployment support, documentation, and community support. |
 | [@BreadAira](https://github.com/BreadAira) | Fixes for Netease cookie parsing, Bilibili covers, shared audio files and Chromium in Docker deployments ([PR #9](https://github.com/yichen11818/NeteaseTSBot/pull/9), [Issue #8](https://github.com/yichen11818/NeteaseTSBot/issues/8)). |
 | [@Marius128](https://github.com/Marius128) | Optional TeamSpeak user levels, Bilibili chat playback commands, and accompanying documentation and tests ([PR #19](https://github.com/yichen11818/NeteaseTSBot/pull/19)). |
-| [@nitonitori](https://github.com/nitonitori) | Netease automatic quality fallback on risk-control errors, direct playlist ID imports, configurable playback recovery and cooldown, separate Netease and QQ Music quality defaults, configurable PCM prefetch with backpressure, and the backend Playwright image build fix ([PR #22](https://github.com/yichen11818/NeteaseTSBot/pull/22), [#23](https://github.com/yichen11818/NeteaseTSBot/pull/23), [#26](https://github.com/yichen11818/NeteaseTSBot/pull/26), [#27](https://github.com/yichen11818/NeteaseTSBot/pull/27), [#29](https://github.com/yichen11818/NeteaseTSBot/pull/29), [#31](https://github.com/yichen11818/NeteaseTSBot/pull/31), all merged). Thank you for the accompanying documentation, regression tests, and fixes addressing review findings. |
+| [@nitonitori](https://github.com/nitonitori) | Netease automatic quality fallback on risk-control errors, direct playlist ID imports, configurable playback recovery and cooldown, separate Netease and QQ Music quality defaults, configurable PCM prefetch with backpressure, backend Playwright image build fix, and QQ Music playlist import fix for TeamSpeak chat and Web shares ([PR #22](https://github.com/yichen11818/NeteaseTSBot/pull/22), [#23](https://github.com/yichen11818/NeteaseTSBot/pull/23), [#26](https://github.com/yichen11818/NeteaseTSBot/pull/26), [#27](https://github.com/yichen11818/NeteaseTSBot/pull/27), [#29](https://github.com/yichen11818/NeteaseTSBot/pull/29), [#31](https://github.com/yichen11818/NeteaseTSBot/pull/31), [#44](https://github.com/yichen11818/NeteaseTSBot/pull/44), all merged). Thank you for the accompanying documentation, regression tests, and fixes addressing review findings. |
 | [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | Per-server personal Netease cookie isolation, legacy bitrate fallback after automatic quality risk-control failures, multi-server health checks, restart policies and log rotation, liked-song search/sorting/incremental display, server selector improvements, and volume bar styling with mouse-wheel volume control ([PR #32](https://github.com/yichen11818/NeteaseTSBot/pull/32), [#33](https://github.com/yichen11818/NeteaseTSBot/pull/33), [#34](https://github.com/yichen11818/NeteaseTSBot/pull/34), [#35](https://github.com/yichen11818/NeteaseTSBot/pull/35), [#40](https://github.com/yichen11818/NeteaseTSBot/pull/40), all merged). Thank you for improving multi-server operation and frontend UX. |
+| [@JCXYOZH](https://github.com/JCXYOZH) | Fixed constant-time auth/CSRF/API-token comparisons raising 500 errors on non-ASCII inputs, with regression tests ([PR #43](https://github.com/yichen11818/NeteaseTSBot/pull/43), merged). |
 
 ### Proposals, Reports, and Verification
 
@@ -549,6 +626,28 @@ Thank you to everyone who has contributed code, docs, proposals, bug reports, an
 | [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | Described the need to connect multiple TeamSpeak servers from a single multi-bot deployment ([Issue #18](https://github.com/yichen11818/NeteaseTSBot/issues/18)). |
 
 Thanks also to everyone who tries, discusses, and shares the project. See [CONTRIBUTING.md](CONTRIBUTING.md) to get involved, or submit a PR to add any contribution we missed.
+
+### Open-Source Acknowledgments
+
+- **[ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)** (MIT) — Reference for voice ducking, empty-channel auto-pause/resume, saved queues & startup queue resume, Jellyfin integration, drag-and-drop temp uploads, QQ Music managed auto-renewal, app share link resolution + `#N` selection, and the Kugou direct adapter.
+- **[MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)** (MIT) — Protocol reference for Kugou client encryption, signing, and KRC lyric decoding.
+- **[Jellyfin](https://jellyfin.org/)** — Open-source media server powering self-hosted music libraries and playback reporting.
+- **[ChocoMeow/Vocard](https://github.com/ChocoMeow/Vocard)** / **[museofficial/muse](https://github.com/museofficial/muse)** / **[Ariastarcos/mirasaki-music-bot](https://github.com/Ariastarcos/mirasaki-music-bot)** — Inspiration for Discord interactive Embed player cards, native Slash Commands, Spotify link bridging, YouTube SponsorBlock, Loudnorm, and one-click FX presets.
+
+### Community & Friendly Links
+
+- **[LINUX DO](https://linux.do/)** — Developer & tech community; thank you for the feedback, discussion, and support for open-source projects.
+- **[GitHub Discussions](https://github.com/yichen11818/NeteaseTSBot/discussions)** — Q&A, deployment experiences, and feature ideas.
+
+## Star History
+
+<a href="https://www.star-history.com/#yichen11818/NeteaseTSBot&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date" />
+ </picture>
+</a>
 
 ## License
 

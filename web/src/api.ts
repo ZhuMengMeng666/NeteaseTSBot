@@ -1,10 +1,11 @@
 import { getCsrfToken } from './session'
 import { DEMO_MODE } from './demoMode'
 import { currentServerId } from './servers'
+import { bi } from './i18n'
 
-const RAW_API_BASE = (import.meta as any).env?.VITE_API_BASE || '/api'
+const RAW_API_BASE = import.meta.env?.VITE_API_BASE || '/api'
 const DEFAULT_API_BASE = String(RAW_API_BASE).replace(/\/+$/, '')
-const RAW_API_TOKEN = (import.meta as any).env?.VITE_API_TOKEN || ''
+const RAW_API_TOKEN = import.meta.env?.VITE_API_TOKEN || ''
 const API_TOKEN = String(RAW_API_TOKEN).trim()
 
 function apiBase(): string {
@@ -43,20 +44,35 @@ function buildHeaders(extraHeaders?: Record<string, string>, contentType?: strin
   return headers
 }
 
-async function requestJson<T>(
-  path: string,
-  init: RequestInit,
-): Promise<T> {
-  if (DEMO_MODE) {
-    const { demoRequest } = await import('./demo/api')
-    return demoRequest(path, init) as T
+function looksLikeHtml(text: string): boolean {
+  if (!text) return false
+  return text.startsWith('<') || /<(?:!doctype\s+)?html[\s>]/i.test(text)
+}
+
+function humanizeHtmlHttpError(status: number): string {
+  if (status === 413) {
+    return bi('上传文件过大，超出服务器限制 (HTTP 413)', 'File is too large for the server limit (HTTP 413)')
   }
-  const r = await fetch(`${apiBase()}${path}`, { ...init, credentials: 'include' })
-  if (!r.ok) {
-    const text = await r.text()
-    let msg = (text || '').trim()
+  if (status === 502 || status === 503) {
+    return bi(
+      `后端服务暂时不可用，请稍后重试 (HTTP ${status})`,
+      `Backend service unavailable, please retry later (HTTP ${status})`,
+    )
+  }
+  if (status === 504) {
+    return bi('请求超时，请稍后重试 (HTTP 504)', 'Request timed out, please retry later (HTTP 504)')
+  }
+  return bi(`服务器返回了异常页面 (HTTP ${status})`, `Server returned an error page (HTTP ${status})`)
+}
+
+export function parseApiErrorMessage(status: number, rawText: string): string {
+  const text = (rawText || '').trim()
+  let msg = ''
+  let parsedJson = false
+  if (text) {
     try {
       const obj = JSON.parse(text)
+      parsedJson = true
       if (obj && typeof obj === 'object') {
         const anyObj = obj as any
         const detail = anyObj?.detail
@@ -73,11 +89,28 @@ async function requestJson<T>(
       }
     } catch {
     }
-    if (!msg) {
-      msg = `HTTP ${r.status}`
+  }
+  if (!msg) {
+    if (!parsedJson && looksLikeHtml(text)) {
+      return humanizeHtmlHttpError(status)
     }
-    msg = msg.replace(/^\s*\d{3}:\s*/g, '')
-    throw new Error(msg)
+    msg = text || `HTTP ${status}`
+  }
+  return msg.replace(/^\s*\d{3}:\s*/g, '')
+}
+
+async function requestJson<T>(
+  path: string,
+  init: RequestInit,
+): Promise<T> {
+  if (DEMO_MODE) {
+    const { demoRequest } = await import('./demo/api')
+    return demoRequest(path, init) as T
+  }
+  const r = await fetch(`${apiBase()}${path}`, { ...init, credentials: 'include' })
+  if (!r.ok) {
+    const text = await r.text()
+    throw new Error(parseApiErrorMessage(r.status, text))
   }
   return (await r.json()) as T
 }
@@ -132,4 +165,50 @@ export async function apiPutFile<T>(path: string, file: File, extraHeaders?: Rec
       body: file,
     },
   )
+}
+
+export async function apiPostFile<T>(
+  path: string,
+  file: File,
+  options?: {
+    extraHeaders?: Record<string, string>
+    onProgress?: (percent: number) => void
+  },
+): Promise<T> {
+  if (DEMO_MODE) {
+    const { demoRequest } = await import('./demo/api')
+    return demoRequest(path, { method: 'POST', body: file }) as T
+  }
+  const headers = buildHeaders(options?.extraHeaders, file.type || 'application/octet-stream')
+  if (typeof XMLHttpRequest === 'undefined') {
+    return await requestJson<T>(path, { method: 'POST', headers, body: file })
+  }
+  return await new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${apiBase()}${path}`, true)
+    xhr.withCredentials = true
+    for (const [k, v] of Object.entries(headers)) {
+      xhr.setRequestHeader(k, v)
+    }
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0 && options?.onProgress) {
+        options.onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)))
+      }
+    }
+    xhr.onload = () => {
+      const text = (xhr.responseText || '').trim()
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(text) as T)
+        } catch {
+          reject(new Error('Invalid JSON response'))
+        }
+        return
+      }
+      reject(new Error(parseApiErrorMessage(xhr.status, text)))
+    }
+    xhr.onerror = () => reject(new Error('Network error during upload'))
+    xhr.onabort = () => reject(new Error('Upload aborted'))
+    xhr.send(file)
+  })
 }

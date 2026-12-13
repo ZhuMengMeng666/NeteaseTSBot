@@ -13,5 +13,6 @@ This fork's `main` intentionally keeps these deployment-specific changes when sy
 - `Dockerfile.voice-service`: Aliyun apt mirrors and the USTC crates sparse registry.
 - `Dockerfile.netease-api`: the packaged NeteaseCloudMusicApi 4.32.0 image.
 - `docker-compose.yml` and `scripts/multi_server_render.py`: only Web is published on loopback; backend, voice service and Netease API remain internal. Keep restart policies, health checks, healthy startup ordering, timezone and log rotation.
+- GitHub Actions must not build, publish or run Docker images for this fork. Keep Docker publishing removed and deploy from upstream-published images.
 
 When upstream changes these files or deployment defaults, merge the upstream behavior around these constraints instead of dropping them. Re-run Compose validation, Dockerfile checks, relevant image builds and repository tests after every upstream sync.

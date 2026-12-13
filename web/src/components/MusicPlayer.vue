@@ -22,17 +22,21 @@
       
       <div v-if="recovery.pending" role="status" aria-live="polite" class="mt-2 mb-1 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
         <span>{{ pendingRecoveryMessage }}</span>
-        <button class="rounded border border-amber-300 px-2 py-1 hover:bg-amber-100" @click="stopRecovery">停止并取消重试</button>
+        <button class="rounded border border-amber-300 px-2 py-1 hover:bg-amber-100" @click="stopRecovery">{{ bi('停止并取消重试', 'Stop & cancel retry') }}</button>
       </div>
 
       <!-- Main player content -->
-      <div class="flex items-center justify-between gap-2 sm:gap-4 h-[79px]">
+      <div
+        class="ts-player-row flex items-center justify-between gap-2 sm:gap-4 h-[79px]"
+        @touchstart.passive="onPlayerTouchStart"
+        @touchend.passive="onPlayerTouchEnd"
+      >
         <!-- Track info -->
         <div class="flex items-center gap-3 min-w-0 flex-1 sm:basis-0">
           <button
             @click="openLyrics"
             class="relative w-10 h-10 sm:w-12 sm:h-12 rounded-lg flex-shrink-0 overflow-hidden group shadow-sm ring-1 ring-black/5"
-            title="查看歌词"
+            :title="bi('查看歌词', 'View lyrics')"
           >
             <img 
               v-if="currentTrack?.artwork" 
@@ -53,7 +57,7 @@
           
           <div class="min-w-0 flex-1 flex flex-col justify-center">
             <div class="font-semibold text-gray-900 truncate text-sm leading-tight hover:underline cursor-pointer" @click="openLyrics">
-              {{ currentTrack?.title || '未播放' }}
+              {{ currentTrack?.title || bi('未播放', 'Not playing') }}
             </div>
             <div class="text-xs text-gray-500 truncate mt-0.5">
               {{ currentTrack?.artist || 'Ready to play' }}
@@ -86,7 +90,7 @@
                   : 'bg-blue-50 text-blue-600 hover:bg-blue-100'
               ]"
               :title="playbackModeTitle"
-              aria-label="播放模式"
+              :aria-label="bi('播放模式', 'Playback mode')"
             >
               <component :is="playbackModeIcon" :size="18" />
               <span class="hidden text-xs font-semibold xl:inline">{{ playbackModeLabel }}</span>
@@ -94,7 +98,7 @@
             
             <button 
               @click="skipBackward"
-              aria-label="上一首"
+              :aria-label="t('player.prev')"
               class="p-1.5 sm:p-2 text-gray-700 hover:text-blue-600 transition-colors hover:bg-gray-100 rounded-full"
             >
               <SkipBack :size="20" class="sm:w-[21px] sm:h-[21px]" fill="currentColor" />
@@ -102,7 +106,7 @@
             
             <button 
               @click="togglePlayPause"
-              :aria-label="playerState.isPlaying ? '暂停' : '播放'"
+              :aria-label="playerState.isPlaying ? t('player.pause') : t('player.play')"
               class="theme-player-play-btn p-2 sm:p-2.5 bg-gray-900 hover:bg-gray-800 text-white rounded-full transition-all duration-200 shadow-md hover:shadow-lg hover:scale-105 active:scale-95 flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11"
             >
               <Play v-if="!playerState.isPlaying" :size="18" class="sm:w-5 sm:h-5 ml-0.5" fill="currentColor" />
@@ -111,7 +115,7 @@
             
             <button 
               @click="skipForward"
-              aria-label="下一首"
+              :aria-label="t('player.next')"
               class="p-1.5 sm:p-2 text-gray-700 hover:text-blue-600 transition-colors hover:bg-gray-100 rounded-full"
             >
               <SkipForward :size="20" class="sm:w-[21px] sm:h-[21px]" fill="currentColor" />
@@ -127,7 +131,7 @@
           <div class="items-center gap-2 group/volume hidden sm:flex">
             <button 
               @click="toggleMute"
-              aria-label="静音切换"
+              :aria-label="bi('静音切换', 'Toggle mute')"
               class="p-1.5 text-gray-500 hover:text-gray-800 transition-colors"
             >
               <VolumeX v-if="playerState.isMuted || playerState.volume === 0" :size="19" />
@@ -157,7 +161,7 @@
                   :value="volumePercent"
                   @input="setVolume(($event.target as HTMLInputElement).valueAsNumber)"
                   class="absolute inset-0 z-20 h-full w-full cursor-pointer opacity-0"
-                  aria-label="音量"
+                  :aria-label="bi('音量', 'Volume')"
                   @focus="volumeFocused = true"
                   @blur="volumeFocused = false"
                 />
@@ -171,11 +175,25 @@
             </div>
           </div>
           
+          <SleepTimerPopover class="hidden sm:inline-flex shrink-0" />
+
+          <button
+            type="button"
+            class="p-2 text-gray-500 hover:text-gray-900 transition-colors rounded-lg shrink-0"
+            :class="props.queueDrawerOpen ? 'text-blue-600 bg-blue-50/70' : ''"
+            :title="t('nav.queueDrawer')"
+            :aria-label="t('nav.queueDrawer')"
+            :aria-expanded="props.queueDrawerOpen ? 'true' : 'false'"
+            @click="emit('open-queue-drawer')"
+          >
+            <ListMusic :size="19" />
+          </button>
+
           <button
             v-if="canUseEffects"
             class="p-2 text-gray-500 hover:text-gray-900 transition-colors border-l border-gray-200 pl-3 ml-0.5 shrink-0"
             :class="showFxPanel ? 'text-blue-600' : ''"
-            title="输出音效"
+            :title="t('player.fx')"
             @click="showFxPanel = !showFxPanel"
           >
             <MoreHorizontal :size="20" />
@@ -187,25 +205,27 @@
     </div>
   </div>
 
-  <div
-    v-if="showFxPanel"
-    class="fixed inset-0 z-40"
-    aria-hidden="true"
-    @click="showFxPanel = false"
-  />
-  <Transition name="studio-drawer">
+  <Teleport to="body">
     <div
       v-if="showFxPanel"
-      class="studio-drawer-scroll fixed bottom-24 right-3 z-50 max-h-[min(74vh,540px)] w-[min(352px,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl sm:right-5"
-    >
-      <AudioEffectsCard
-        compact
-        closable
-        surface="console"
-        @close="showFxPanel = false"
-      />
-    </div>
-  </Transition>
+      class="fixed inset-0 z-[65]"
+      aria-hidden="true"
+      @click="showFxPanel = false"
+    />
+    <Transition name="studio-drawer">
+      <div
+        v-if="showFxPanel"
+        class="ts-fx-drawer studio-drawer-scroll fixed bottom-[5.25rem] right-3 z-[70] max-h-[min(calc(100dvh-6rem),540px)] w-[min(352px,calc(100vw-1.5rem))] overflow-y-auto rounded-2xl shadow-2xl sm:right-5"
+      >
+        <AudioEffectsCard
+          compact
+          closable
+          surface="console"
+          @close="showFxPanel = false"
+        />
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -232,17 +252,87 @@ import { apiGet, apiPost, apiPut } from '../api'
 import { recoveryMessage, type PlaybackRecoveryStatus } from '../utils/playbackRecovery'
 import { shouldAcceptPolledVolume } from '../utils/volumeSync'
 import AudioEffectsCard from './AudioEffectsCard.vue'
-import { isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import SleepTimerPopover from './SleepTimerPopover.vue'
+import { onRealtimeEvent, useRealtimeEvents } from '../composables/useRealtimeEvents'
+import { buildTrackFavoritePayload, isFavoriteSong, parseTrackRef, toggleFavoriteSong } from '../utils/favorites'
+import { useI18n } from '../i18n'
+
+const props = withDefaults(defineProps<{ queueDrawerOpen?: boolean }>(), {
+  queueDrawerOpen: false,
+})
+const emit = defineEmits<{ (e: 'open-queue-drawer'): void }>()
 
 const router = useRouter()
+const { t, bi, isEn } = useI18n()
+const { sseConnected } = useRealtimeEvents()
 
 interface Track {
   id: number
+  track_id?: string
+  source?: string
+  song_id?: string
+  song_mid?: string
+  video_id?: string
+  item_id?: string
+  webpage_url?: string
+  source_url?: string
+  path?: string
   title: string
   artist: string
   album?: string
   duration?: number
   artwork?: string
+}
+
+type TrackRefMeta = Pick<
+  Track,
+  'track_id' | 'source' | 'song_id' | 'song_mid' | 'video_id' | 'item_id' | 'webpage_url' | 'source_url' | 'path'
+>
+
+function hasCanonicalTrackRef(meta: TrackRefMeta | null | undefined): boolean {
+  return Boolean(meta?.track_id && meta.track_id.includes(':'))
+}
+
+function needsReplayMetaHydration(meta: TrackRefMeta | null | undefined): boolean {
+  if (!meta) return false
+  if (meta.source === 'ytdlp') return !meta.webpage_url && !meta.source_url
+  if (meta.source === 'url') return !meta.source_url && !meta.webpage_url
+  if (meta.source === 'local') return !meta.path && !meta.source_url
+  return false
+}
+
+function extractStatusTrackMeta(state: any): TrackRefMeta {
+  const rawRef = String(
+    state?.source_track_id
+    || state?.track_ref
+    || (typeof state?.track_id === 'string' && state.track_id.includes(':') ? state.track_id : '')
+    || '',
+  ).trim()
+  const parsed = parseTrackRef(rawRef)
+  const source = String(state?.source || parsed.source || '').trim().toLowerCase() || undefined
+  const explicitSourceUrl = String(state?.source_url || '').trim()
+  const playingSourceUrl = String(state?.now_playing_source_url || '').trim()
+  const explicitWebpageUrl = String(state?.webpage_url || '').trim()
+  const webpageUrl = explicitWebpageUrl || (source === 'url' ? (explicitSourceUrl || playingSourceUrl) : '')
+  const sourceUrl = source === 'ytdlp'
+    ? (explicitSourceUrl || explicitWebpageUrl)
+    : (source === 'url' || source === 'local')
+      ? (explicitSourceUrl || playingSourceUrl)
+      : ''
+  const path = source === 'local'
+    ? String(state?.path || explicitSourceUrl || playingSourceUrl || '').trim()
+    : ''
+  return {
+    track_id: parsed.track_id || rawRef || undefined,
+    source,
+    song_id: state?.song_id || parsed.song_id,
+    song_mid: state?.song_mid || parsed.song_mid,
+    video_id: source === 'bilibili' ? (state?.video_id || parsed.video_id) : undefined,
+    item_id: state?.item_id || parsed.item_id,
+    webpage_url: webpageUrl || undefined,
+    source_url: sourceUrl || undefined,
+    path: path || undefined,
+  }
 }
 
 function openLyrics() {
@@ -275,17 +365,40 @@ const playerState = ref<PlayerState>({
 const error = ref('')
 const recovery = ref<PlaybackRecoveryStatus>({ pending: false })
 const recoveryUpdatedAt = ref(Date.now())
-const pendingRecoveryMessage = computed(() => recoveryMessage(recovery.value, recoveryUpdatedAt.value))
+const pendingRecoveryMessage = computed(() => {
+  const status = recovery.value
+  if (!status.pending) return ''
+  if (!isEn.value) return recoveryMessage(status, recoveryUpdatedAt.value)
+  const target = status.target_id ? `Track #${status.target_id}` : 'Queue'
+  const seconds = Math.max(0, Math.ceil((status.next_retry_at ?? recoveryUpdatedAt.value / 1000) - recoveryUpdatedAt.value / 1000))
+  const reasons: Record<string, string> = {
+    network_timeout: 'Network timeout',
+    network_error: 'Network error',
+    rate_limited: 'Rate limited',
+    upstream_unavailable: 'Source unavailable',
+    upstream_risk: 'Platform restriction',
+  }
+  const reason = reasons[status.last_reason ?? '']
+  const suffix = reason ? ` · ${reason}` : ''
+  if (status.phase === 'cooldown') return `${target} temporarily unavailable; retrying after ${seconds}s cooldown${suffix}`
+  if (status.phase === 'starting') return `Preparing to resume ${target}${suffix}`
+  return `Retrying ${target} in ${seconds}s (${status.attempt ?? 0}/${status.retry_count ?? 0})${suffix}`
+})
 
 async function stopRecovery() {
   try {
     await apiPost('/voice/stop', {})
     await loadPlayerState()
   } catch (e: any) {
-    error.value = e.message || '停止失败'
+    error.value = e.message || bi('停止失败', 'Failed to stop')
   }
 }
 const isLiked = ref(false)
+let resolvedQueueRowId = 0
+let attemptedQueueRowId = 0
+let resolvedQueueMeta: TrackRefMeta | null = null
+let queueMetaReqToken = 0
+let queueMetaRequest: { rowId: number; token: number; promise: Promise<TrackRefMeta | null> } | null = null
 let timer: number | null = null
 let pollInterval = 1000 // Dynamic polling interval
 let lastUpdateTime = 0
@@ -368,16 +481,18 @@ const playbackMode = computed<PlaybackMode>(() => {
 const playbackModeLabel = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
-      return playerState.value.repeatMode === 'all' ? '随机循环' : '随机播放'
+      return playerState.value.repeatMode === 'all' ? bi('随机循环', 'Shuffle loop') : t('player.modeShuffle')
     case 'repeat_all':
-      return '列表循环'
+      return t('player.modeRepeatAll')
     case 'repeat_one':
-      return '单曲循环'
+      return t('player.modeRepeatOne')
     default:
-      return '顺序播放'
+      return t('player.modeOrder')
   }
 })
-const playbackModeTitle = computed(() => `播放模式：${playbackModeLabel.value}，点击切换`)
+const playbackModeTitle = computed(() =>
+  bi(`播放模式：${playbackModeLabel.value}，点击切换`, `Playback mode: ${playbackModeLabel.value} (click to switch)`),
+)
 const playbackModeIcon = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
@@ -390,12 +505,12 @@ const playbackModeIcon = computed(() => {
       return ListMusic
   }
 })
-const playbackModeOptions: { value: PlaybackMode; label: string; icon: unknown }[] = [
-  { value: 'list', label: '顺序播放', icon: ListMusic },
-  { value: 'shuffle', label: '随机播放', icon: Shuffle },
-  { value: 'repeat_all', label: '列表循环', icon: Repeat },
-  { value: 'repeat_one', label: '单曲循环', icon: Repeat1 },
-]
+const playbackModeOptions = computed<{ value: PlaybackMode; label: string; icon: unknown }[]>(() => [
+  { value: 'list', label: t('player.modeOrder'), icon: ListMusic },
+  { value: 'shuffle', label: t('player.modeShuffle'), icon: Shuffle },
+  { value: 'repeat_all', label: t('player.modeRepeatAll'), icon: Repeat },
+  { value: 'repeat_one', label: t('player.modeRepeatOne'), icon: Repeat1 },
+])
 
 // Format time in MM:SS format
 function formatTime(seconds: number): string {
@@ -560,7 +675,7 @@ async function setRepeatMode(mode: PlayerState['repeatMode']) {
 }
 
 async function cyclePlaybackMode() {
-  const modes = playbackModeOptions.map((option) => option.value)
+  const modes = playbackModeOptions.value.map((option) => option.value)
   const index = modes.indexOf(playbackMode.value)
   await setPlaybackMode(modes[(index + 1) % modes.length])
 }
@@ -593,18 +708,86 @@ async function setPlaybackMode(mode: PlaybackMode) {
   }
 }
 
+async function resolveQueueTrackMeta(queueRowId: number, force = false): Promise<TrackRefMeta | null> {
+  if (!queueRowId) return null
+  if (!force && resolvedQueueRowId === queueRowId && hasCanonicalTrackRef(resolvedQueueMeta)) {
+    return resolvedQueueMeta
+  }
+  if (!force && attemptedQueueRowId === queueRowId) {
+    return resolvedQueueRowId === queueRowId ? resolvedQueueMeta : null
+  }
+  if (queueMetaRequest && queueMetaRequest.rowId === queueRowId) {
+    return await queueMetaRequest.promise
+  }
+
+  attemptedQueueRowId = queueRowId
+  const token = ++queueMetaReqToken
+  const promise = (async (): Promise<TrackRefMeta | null> => {
+    try {
+      const list = await apiGet<any[]>('/queue')
+      if (currentTrack.value?.id !== queueRowId) return null
+      const match = Array.isArray(list) ? list.find((item) => Number(item?.id) === queueRowId) : null
+      if (!match) return null
+      const parsed = parseTrackRef(match.track_id)
+      const source = String(match.source || parsed.source || '').trim().toLowerCase() || undefined
+      const rawSourceUrl = String(match.source_url || '').trim()
+      const isUrlLike = source === 'ytdlp' || source === 'url'
+      const isLocal = source === 'local'
+      const meta: TrackRefMeta = {
+        track_id: parsed.track_id || (match.track_id ? String(match.track_id).trim() : undefined),
+        source,
+        song_id: match.song_id || parsed.song_id,
+        song_mid: match.song_mid || parsed.song_mid,
+        video_id: source === 'bilibili' ? (match.video_id || parsed.video_id) : undefined,
+        item_id: match.item_id || parsed.item_id,
+        webpage_url: match.webpage_url || (isUrlLike && rawSourceUrl ? rawSourceUrl : undefined),
+        source_url: (isUrlLike || isLocal) && rawSourceUrl ? rawSourceUrl : undefined,
+        path: isLocal ? (match.path || rawSourceUrl || undefined) : undefined,
+      }
+      if (currentTrack.value?.id !== queueRowId) return null
+      if (hasCanonicalTrackRef(meta)) {
+        resolvedQueueRowId = queueRowId
+        resolvedQueueMeta = meta
+        currentTrack.value = { ...currentTrack.value, ...meta }
+        isLiked.value = isFavoriteSong(buildTrackFavoritePayload(currentTrack.value))
+        return meta
+      }
+      return null
+    } catch {
+      return null
+    } finally {
+      if (queueMetaRequest?.token === token) {
+        queueMetaRequest = null
+      }
+    }
+  })()
+
+  queueMetaRequest = { rowId: queueRowId, token, promise }
+  return await promise
+}
+
 async function toggleLike() {
   if (!currentTrack.value) return
-  const liked = toggleFavoriteSong({
-    id: currentTrack.value.id,
-    name: currentTrack.value.title,
-    ar: [{ name: currentTrack.value.artist }],
-    al: {
-      name: currentTrack.value.album,
-      picUrl: currentTrack.value.artwork,
-    },
-    dt: playerState.value.duration > 0 ? Math.round(playerState.value.duration * 1000) : undefined,
-  })
+  const targetRowId = currentTrack.value.id
+  if (targetRowId && (!hasCanonicalTrackRef(currentTrack.value) || needsReplayMetaHydration(currentTrack.value))) {
+    const meta = await resolveQueueTrackMeta(targetRowId, true)
+    if (!currentTrack.value || currentTrack.value.id !== targetRowId) return
+    if (meta) {
+      currentTrack.value = { ...currentTrack.value, ...meta }
+    }
+  }
+  const track = currentTrack.value
+  if (!track || track.id !== targetRowId) return
+  if (!hasCanonicalTrackRef(track)) {
+    showError(bi('曲目信息尚未同步完成，暂时无法收藏', 'Track metadata is not ready yet; cannot bookmark'))
+    return
+  }
+  const liked = toggleFavoriteSong(
+    buildTrackFavoritePayload({
+      ...track,
+      dt: playerState.value.duration > 0 ? Math.round(playerState.value.duration * 1000) : undefined,
+    }),
+  )
   isLiked.value = liked
 }
 
@@ -636,24 +819,48 @@ async function loadPlayerState() {
     
     // Check if track changed to update local like status
     const nextTrackId = Number(state.track_id || 0)
-    if (nextTrackId && nextTrackId !== currentTrack.value?.id) {
-      isLiked.value = isFavoriteSong(nextTrackId)
-
-    }
-
     if (nextTrackId && state.now_playing_title) {
+      const directMeta = extractStatusTrackMeta(state)
+      if (hasCanonicalTrackRef(directMeta)) {
+        const prevSameRow = resolvedQueueRowId === nextTrackId ? resolvedQueueMeta : null
+        const mergedMeta: TrackRefMeta = {
+          ...(prevSameRow || {}),
+          ...directMeta,
+          webpage_url: directMeta.webpage_url || prevSameRow?.webpage_url,
+          source_url: directMeta.source_url || prevSameRow?.source_url,
+          path: directMeta.path || prevSameRow?.path,
+        }
+        resolvedQueueRowId = nextTrackId
+        attemptedQueueRowId = nextTrackId
+        resolvedQueueMeta = mergedMeta
+      } else if (resolvedQueueRowId !== nextTrackId) {
+        resolvedQueueRowId = 0
+        resolvedQueueMeta = null
+      }
+
+      const activeMeta = resolvedQueueRowId === nextTrackId ? resolvedQueueMeta : null
+
       currentTrack.value = {
-        id: state.track_id || 0,
+        id: nextTrackId,
+        ...(activeMeta || {}),
         title: state.now_playing_title,
         artist: state.now_playing_artist || 'Unknown Artist',
         album: state.now_playing_album,
-        artwork: state.artwork_url
+        artwork: state.artwork_url,
       }
 
-      isLiked.value = isFavoriteSong(Number(currentTrack.value.id || 0))
+      if (hasCanonicalTrackRef(currentTrack.value)) {
+        isLiked.value = isFavoriteSong(buildTrackFavoritePayload(currentTrack.value))
+      } else {
+        isLiked.value = false
+        void resolveQueueTrackMeta(nextTrackId)
+      }
     } else {
       currentTrack.value = null
       isLiked.value = false
+      resolvedQueueRowId = 0
+      attemptedQueueRowId = 0
+      resolvedQueueMeta = null
     }
     
     // Adaptive polling logic
@@ -671,17 +878,17 @@ function updatePollInterval(wasPlaying: boolean, previousTrackId: number | undef
   const isPlaying = state.state === 'playing'
   const trackChanged = state.track_id !== previousTrackId
   
-  // Fast polling when playing or track just changed
+  // Fast polling when playing or track just changed (relaxed to 3s heartbeat while SSE is live)
   if (state.recovery?.pending || isPlaying || trackChanged || (wasPlaying !== isPlaying)) {
-    pollInterval = 1000
+    pollInterval = sseConnected.value ? 3000 : 1000
   }
   // Slower polling when paused/idle for more than 30 seconds
   else if (!isPlaying && (now - lastUpdateTime > 30000)) {
-    pollInterval = 3000
+    pollInterval = sseConnected.value ? 6000 : 3000
   }
   // Medium polling when recently paused
   else if (!isPlaying) {
-    pollInterval = 2000
+    pollInterval = sseConnected.value ? 4000 : 2000
   }
   
   lastUpdateTime = now
@@ -703,15 +910,60 @@ function handleProgressClick(event: MouseEvent) {
   seekTo(percent)
 }
 
+// Mobile touch gestures: swipe up to expand fullscreen player, swipe left/right to skip
+let touchStartX = 0
+let touchStartY = 0
+let touchStartTargetInteractive = false
+
+function onPlayerTouchStart(e: TouchEvent) {
+  const touch = e.touches[0]
+  if (!touch) return
+  touchStartX = touch.clientX
+  touchStartY = touch.clientY
+  const el = e.target as HTMLElement | null
+  touchStartTargetInteractive = Boolean(el && el.closest('input[type="range"]'))
+}
+
+function onPlayerTouchEnd(e: TouchEvent) {
+  if (touchStartTargetInteractive) return
+  const touch = e.changedTouches[0]
+  if (!touch) return
+  const dx = touch.clientX - touchStartX
+  const dy = touch.clientY - touchStartY
+  if (dy < -48 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+    openLyrics()
+    return
+  }
+  if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    if (dx < 0) void skipForward()
+    else void skipBackward()
+  }
+}
+
+function handleGlobalPlayerCmd(e: Event) {
+  const cmd = (e as CustomEvent<{ command?: string }>).detail?.command
+  if (cmd === 'toggle-play') void togglePlayPause()
+  else if (cmd === 'next') void skipForward()
+  else if (cmd === 'toggle-mute') void toggleMute()
+  else if (cmd === 'vol-up') setVolume(Math.min(100, volumePercent.value + 5))
+  else if (cmd === 'vol-down') setVolume(Math.max(0, volumePercent.value - 5))
+}
+
+onRealtimeEvent(['status', 'queue', 'fx'], () => {
+  void loadPlayerState()
+})
+
 onMounted(() => {
   void loadPlayerState()
   void loadEffectsAccess()
+  window.addEventListener('tsbot:player-cmd', handleGlobalPlayerCmd)
   timer = window.setInterval(() => {
     void loadPlayerState()
   }, pollInterval)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('tsbot:player-cmd', handleGlobalPlayerCmd)
   if (timer) {
     clearInterval(timer)
     timer = null

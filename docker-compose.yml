@@ -25,6 +25,7 @@ services:
     volumes:
       - ./logs:/app/logs
       - ./data:/app/data
+      - ./music:/app/music:ro
       - voicetmp:/app/tmp
     healthcheck:
       test:
@@ -55,6 +56,7 @@ services:
       TSBOT_HOST: 0.0.0.0
       TSBOT_PORT: 8009
       TSBOT_VOICE_GRPC_ADDR: voice-service:50051
+      TSBOT_LOCAL_MUSIC_DIR: /app/music
       DATABASE_URL: sqlite:///./data/tsbot.db
     # 若网易云 API 部署在宿主机（不在本 compose 内），取消下面两行注释，
     # 并在 Web 控制台把接口地址填成 http://host.docker.internal:3000/
@@ -67,6 +69,7 @@ services:
     volumes:
       - ./logs:/app/logs
       - ./data:/app/data
+      - ./music:/app/music:ro
       - voicetmp:/app/tmp
     healthcheck:
       test:

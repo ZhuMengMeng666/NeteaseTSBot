@@ -51,10 +51,13 @@ async fn ten_minute_playback_completes_with_bounded_pcm() {
         playback_loop(
             audio.0.to_string_lossy().into_owned(),
             0.0,
+            default_fx_preset(),
+            false,
             sender,
             paused_receiver,
             CancellationToken::new(),
             status,
+            Arc::new(std::sync::Mutex::new(VoiceDuckingState::new(Default::default()))),
         ),
     )
     .await
@@ -90,10 +93,13 @@ async fn long_track_memory_stays_bounded_and_stop_remains_responsive() {
     let playback = tokio::spawn(playback_loop(
         source,
         0.0,
+        default_fx_preset(),
+        false,
         sender,
         paused_receiver,
         playback_cancel,
         Arc::new(Mutex::new(SharedStatus::default())),
+        Arc::new(std::sync::Mutex::new(VoiceDuckingState::new(Default::default()))),
     ));
     let mut peak_rss = initial_rss;
     for _ in 0..6 {

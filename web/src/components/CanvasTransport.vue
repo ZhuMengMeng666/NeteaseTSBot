@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Heart, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal } from 'lucide-vue-next'
+import { Clock, Heart, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, SlidersHorizontal } from 'lucide-vue-next'
+import { useI18n } from '../i18n'
+
+const { t, bi } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -18,6 +21,9 @@ const props = withDefaults(
     showWaveform?: boolean
     showFx?: boolean
     fxOpen?: boolean
+    lyricOffset?: number
+    lyricOffsetLabel?: string
+    lyricOffsetOpen?: boolean
   }>(),
   {
     variant: 'bar',
@@ -25,6 +31,9 @@ const props = withDefaults(
     showWaveform: false,
     showFx: false,
     fxOpen: false,
+    lyricOffset: 0,
+    lyricOffsetLabel: '0.0s',
+    lyricOffsetOpen: false,
   },
 )
 
@@ -36,6 +45,7 @@ const emit = defineEmits<{
   'cycle-mode': []
   'toggle-like': []
   'toggle-fx': []
+  'toggle-lyric-offset': []
 }>()
 
 const scrubbing = ref(false)
@@ -59,13 +69,13 @@ const playbackMode = computed<'list' | 'shuffle' | 'repeat_all' | 'repeat_one'>(
 const playbackModeLabel = computed(() => {
   switch (playbackMode.value) {
     case 'shuffle':
-      return props.repeatMode === 'all' ? '随机循环' : '随机播放'
+      return props.repeatMode === 'all' ? bi('随机循环', 'Shuffle loop') : t('player.modeShuffle')
     case 'repeat_all':
-      return '列表循环'
+      return t('player.modeRepeatAll')
     case 'repeat_one':
-      return '单曲循环'
+      return t('player.modeRepeatOne')
     default:
-      return '顺序播放'
+      return t('player.modeOrder')
   }
 })
 
@@ -160,7 +170,7 @@ const WAVE_HEIGHTS = [34, 62, 48, 86, 54, 92, 40, 74, 66, 98, 52, 82, 44, 90, 58
         step="0.1"
         :value="shownTime"
         :disabled="safeDuration <= 0"
-        aria-label="播放进度"
+        :aria-label="bi('播放进度', 'Playback progress')"
         class="canvas-scrub-input absolute inset-0 z-20 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
         @input="handleScrubInput"
         @change="handleScrubCommit"
@@ -182,8 +192,8 @@ const WAVE_HEIGHTS = [34, 62, 48, 86, 54, 92, 40, 74, 66, 98, 52, 82, 44, 90, 58
           class="canvas-pill grid h-8 w-8 place-items-center rounded-full backdrop-blur transition-all active:scale-95"
           :data-active="playbackMode !== 'list' ? 'true' : undefined"
           :aria-pressed="playbackMode !== 'list'"
-          aria-label="播放模式"
-          :title="`播放模式：${playbackModeLabel}，点击切换`"
+          :aria-label="bi('播放模式', 'Playback mode')"
+          :title="bi(`播放模式：${playbackModeLabel}，点击切换`, `Playback mode: ${playbackModeLabel} (click to switch)`)"
           @click="emit('cycle-mode')"
         >
           <component :is="playbackModeIcon" :size="15" />
@@ -195,8 +205,8 @@ const WAVE_HEIGHTS = [34, 62, 48, 86, 54, 92, 40, 74, 66, 98, 52, 82, 44, 90, 58
           :data-liked="isLiked ? 'true' : undefined"
           :aria-pressed="isLiked"
           :disabled="!hasTrack"
-          aria-label="收藏歌曲"
-          :title="isLiked ? '取消本地收藏' : '加入本地收藏'"
+          :aria-label="bi('收藏歌曲', 'Bookmark track')"
+          :title="isLiked ? bi('取消本地收藏', 'Remove from local bookmarks') : bi('加入本地收藏', 'Add to local bookmarks')"
           @click="emit('toggle-like')"
         >
           <Heart :size="15" :fill="isLiked ? 'currentColor' : 'none'" />
@@ -207,8 +217,8 @@ const WAVE_HEIGHTS = [34, 62, 48, 86, 54, 92, 40, 74, 66, 98, 52, 82, 44, 90, 58
         <button
           type="button"
           class="canvas-pill grid h-9 w-9 place-items-center rounded-full backdrop-blur transition-all hover:scale-105 active:scale-95"
-          aria-label="上一首"
-          title="上一首"
+          :aria-label="t('player.prev')"
+          :title="t('player.prev')"
           @click="emit('prev')"
         >
           <SkipBack :size="16" fill="currentColor" />
@@ -218,8 +228,8 @@ const WAVE_HEIGHTS = [34, 62, 48, 86, 54, 92, 40, 74, 66, 98, 52, 82, 44, 90, 58
           type="button"
           class="lyrics-play-btn grid place-items-center rounded-full shadow-[0_10px_28px_rgba(0,0,0,0.2)] transition-transform hover:scale-[1.04] active:scale-95"
           :class="compact ? 'h-11 w-11' : 'h-12 w-12'"
-          :aria-label="isPlaying ? '暂停' : '播放'"
-          :title="isPlaying ? '暂停 (Space)' : '播放 (Space)'"
+          :aria-label="isPlaying ? t('player.pause') : t('player.play')"
+          :title="isPlaying ? bi('暂停 (Space)', 'Pause (Space)') : bi('播放 (Space)', 'Play (Space)')"
           @click="emit('toggle-play')"
         >
           <Pause v-if="isPlaying" :size="compact ? 18 : 20" fill="currentColor" />
@@ -229,23 +239,38 @@ const WAVE_HEIGHTS = [34, 62, 48, 86, 54, 92, 40, 74, 66, 98, 52, 82, 44, 90, 58
         <button
           type="button"
           class="canvas-pill grid h-9 w-9 place-items-center rounded-full backdrop-blur transition-all hover:scale-105 active:scale-95"
-          aria-label="下一首"
-          title="下一首"
+          :aria-label="t('player.next')"
+          :title="t('player.next')"
           @click="emit('next')"
         >
           <SkipForward :size="16" fill="currentColor" />
         </button>
       </div>
 
-      <div class="flex w-[68px] items-center justify-end">
+      <div class="flex min-w-[68px] items-center justify-end gap-1.5">
+        <button
+          v-if="hasTrack"
+          type="button"
+          class="canvas-pill inline-flex h-8 items-center justify-center rounded-full backdrop-blur transition-all active:scale-95"
+          :class="lyricOffset !== 0 ? 'gap-1 px-2 text-[11px] font-mono font-semibold tabular-nums' : 'w-8'"
+          :data-active="lyricOffsetOpen || lyricOffset !== 0 ? 'true' : undefined"
+          :aria-expanded="lyricOffsetOpen"
+          :aria-label="bi(`歌词时间偏移 (${lyricOffsetLabel})`, `Lyric timing offset (${lyricOffsetLabel})`)"
+          :title="bi(`歌词时间偏移：${lyricOffsetLabel}`, `Lyric timing offset: ${lyricOffsetLabel}`)"
+          @click="emit('toggle-lyric-offset')"
+        >
+          <Clock :size="14" class="shrink-0" />
+          <span v-if="lyricOffset !== 0">{{ lyricOffsetLabel }}</span>
+        </button>
+
         <button
           v-if="showFx"
           type="button"
-          class="canvas-pill grid h-8 w-8 place-items-center rounded-full backdrop-blur transition-all active:scale-95"
+          class="canvas-pill grid h-8 w-8 shrink-0 place-items-center rounded-full backdrop-blur transition-all active:scale-95"
           :data-active="fxOpen ? 'true' : undefined"
           :aria-expanded="fxOpen"
-          aria-label="输出音效"
-          title="输出音效"
+          :aria-label="t('player.fx')"
+          :title="t('player.fx')"
           @click="emit('toggle-fx')"
         >
           <SlidersHorizontal :size="15" />

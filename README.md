@@ -4,11 +4,11 @@
 
 <h1>TSBot</h1>
 
-<p><strong>TeamSpeak 3 / 6 多平台音乐机器人</strong></p>
+<p><strong>TeamSpeak 3 / 6 &amp; Discord 多平台音乐机器人</strong></p>
 
 <p>
-通过 TeamSpeak 聊天指令或 Web 控制台点播 <b>网易云音乐、QQ 音乐与 Bilibili 音频</b>，<br />
-内置播放队列、逐字双语歌词、全景播放页、多主题界面与 Docker 预构建镜像。
+通过聊天指令或中英双语 Web 控制台点播 <b>网易云音乐、QQ 音乐、酷狗直连、Jellyfin 私有曲库、Bilibili、YouTube (yt-dlp)、直链电台、本地音频与拖拽上传临时音视频</b>，<br />
+内置人声闪避、频道无人自动暂停、队列清单与重启续播、逐字双语歌词、5 套全景播放页、16 套主题、实时音效与多架构 Docker / NAS 应用商店模板。
 </p>
 
 <p>
@@ -18,12 +18,18 @@
   <a href="https://github.com/yichen11818/NeteaseTSBot/actions/workflows/checks.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/yichen11818/NeteaseTSBot/checks.yml?branch=main&style=flat-square&label=CI" alt="CI" />
   </a>
+  <a href="https://hub.docker.com/r/yumi118/neteasetsbot-backend">
+    <img src="https://img.shields.io/docker/pulls/yumi118/neteasetsbot-backend?style=flat-square&logo=docker&logoColor=white&label=Docker%20Pulls&color=0ea5e9" alt="Docker Pulls" />
+  </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="License" />
   </a>
-  <img src="https://img.shields.io/badge/platform-Linux-informational?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/platform-Linux%20amd64%20%7C%20arm64-informational?style=flat-square" alt="Platform" />
   <a href="https://github.com/yichen11818/NeteaseTSBot/stargazers">
     <img src="https://img.shields.io/github/stars/yichen11818/NeteaseTSBot?style=flat-square&color=f59e0b" alt="Stars" />
+  </a>
+  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions">
+    <img src="https://img.shields.io/badge/community-Discussions-8b5cf6?style=flat-square" alt="Discussions" />
   </a>
   <a href="CONTRIBUTING.md">
     <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs Welcome" />
@@ -36,18 +42,20 @@
 <p>
   <a href="https://yichen11818.github.io/NeteaseTSBot/">在线体验</a> ·
   <a href="#界面预览">界面预览</a> ·
+  <a href="#对比传统方案">方案对比</a> ·
   <a href="#快速部署">快速部署</a> ·
   <a href="#功能特性">功能特性</a> ·
   <a href="#teamspeak-聊天指令">聊天指令</a> ·
   <a href="#多服务器部署">多服务器</a> ·
   <a href="docs/API.md">API 文档</a> ·
-  <a href="#参与贡献与致谢">参与贡献</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
+  <a href="https://github.com/yichen11818/NeteaseTSBot/discussions">社区讨论</a> ·
   <a href="https://github.com/yichen11818/NeteaseTSBot/issues/new/choose">反馈问题</a>
 </p>
 
 <p>
-  <b>v1.2.0 已发布</b>（<a href="docs/releases/v1.2.0.md">完整更新说明</a>） ·
-  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">在线体验 Demo →</a></b>（无需安装，内置模拟歌单与双语时间轴歌词，不播放真实音频 · <a href="docs/DEMO.md">演示部署说明</a>）
+  <b>v1.4.1 已发布</b>（<a href="docs/releases/v1.4.1.md">完整更新说明</a>） ·
+  <b><a href="https://yichen11818.github.io/NeteaseTSBot/">在线体验 Demo →</a></b>（无需安装，内置多源聚合搜索、模拟歌单与 7 语种界面，不播放真实音频 · <a href="docs/DEMO.md">演示部署说明</a>）
 </p>
 
 </div>
@@ -56,10 +64,12 @@
 
 ## 界面预览
 
+> 以下均为真实部署环境（TeamSpeak Server + `voice-service` + `backend` + `web` + 原生 TeamSpeak 客户端）实机运行截图。全景播放页的 5 套布局均为**独立可一键切换的主题**，非拼接页面。
+
 <div align="center">
-  <img src="docs/screenshots/v1.2/player-amll.png" alt="TSBot 全景播放页 - 逐字流体 AMLL Liquid Glass" />
+  <img src="docs/screenshots/v1.2-live/player-amll.webp" alt="TSBot 全景播放页 - 逐字流体 AMLL Liquid Glass" />
   <br />
-  <sub><b>全景播放页 · 逐字流体（AMLL Liquid Glass）</b> — 流光动态背景、视差逐字歌词与居中时间轴</sub>
+  <sub><b>全景播放页 · 逐字流体（AMLL Liquid Glass）</b> — 流光动态背景、毛玻璃播控栏与景深同步歌词</sub>
 </div>
 
 <br />
@@ -67,22 +77,22 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-studio.png" alt="氛围工坊调参面板" /><br />
-      <sub><b>氛围工坊 · Ambient Studio</b>：4 种动态背景、24 组预设、封面取色与全中文调参</sub>
+      <img src="docs/screenshots/v1.2-live/player-vinyl-studio.webp" alt="黑胶唱机、极光背景与氛围工坊调参面板" /><br />
+      <sub><b>黑胶唱机 + 「氛围工坊」</b>：旋转黑胶、极光着色器、封面取色与全中文调参</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-vinyl.png" alt="黑胶唱机与极光背景" /><br />
-      <sub><b>黑胶唱机 · 极光背景</b>：旋转唱片、拾音唱臂与深色高对比双语歌词</sub>
+      <img src="docs/screenshots/v1.2-live/player-cassette-fx.webp" alt="Hi-Fi 磁带机、晴空背景与毛玻璃输出音效浮层" /><br />
+      <sub><b>Hi-Fi 磁带机 + 「输出音效」</b>：双带盘卷带、14 段 L/R 电平表与实时频道调音</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-cassette.png" alt="Hi-Fi 磁带机与晴空背景" /><br />
-      <sub><b>Hi-Fi 磁带机 · 晴空背景</b>：双带盘联动与 14 段立体声 L/R 电平表</sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-bot-profile.webp" alt="原生 TeamSpeak 客户端中的 TSBot 音乐机器人" /><br />
+      <sub><b>原生 TeamSpeak 客户端实景</b>：独立频道身份、网页上传头像与实时客户端简介</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/v1.2/player-split-fx.png" alt="经典两栏与输出音效悬浮窗" /><br />
-      <sub><b>经典两栏 · 输出音效浮层</b>：模糊专辑封面与毛玻璃实时音效面板</sub>
+      <img src="docs/screenshots/v1.2-live/ts-native-channel-chat.webp" alt="原生 TeamSpeak 频道聊天直接发送点歌指令" /><br />
+      <sub><b>频道聊天直接点歌</b>：游戏不切屏，直接发 <code>状态</code> / <code>歌单 日系</code> / <code>b站</code> / <code>yt</code></sub>
     </td>
   </tr>
 </table>
@@ -90,28 +100,47 @@
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-queue.png" alt="Web 控制台播放队列（浅色主题）" /><br />
-      <sub><b>播放队列 · 默认浅色主题</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-search-bilibili.webp" alt="B 站多 P、合集与收藏夹聚合搜索" /><br />
+      <sub><b>B 站搜索 · 分P / 合集 / 一键导入</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-themes-ember.png" alt="16 套主题商店（余烬主题）" /><br />
-      <sub><b>主题商店 · 16 套主题（余烬）</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-queue.webp" alt="网易云与 B 站混合播放队列" /><br />
+      <sub><b>跨平台混合队列 · 实时播控栏</b></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="docs/screenshots/v1.2/console-themes-sunset.png" alt="落日深色主题与输出音效悬浮窗" /><br />
-      <sub><b>深色主题 + 输出音效（落日）</b></sub>
+      <img src="docs/screenshots/v1.2-live/console-themes-sunset.webp" alt="16 套高对比度主题商店（落日深色主题）" /><br />
+      <sub><b>主题商店 · 16 套主题（落日）</b></sub>
     </td>
   </tr>
 </table>
 
 <details>
-<summary>📱 查看移动端播放页截图</summary>
+<summary>🖼️ 查看更多实机截图（三平台搜索 / Web 系统配置 / WebSpeak 浏览器端 / 移动端）</summary>
+
+<br />
+
+<table>
+  <tr>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/console-search-multi.webp" alt="三平台聚合搜索" /><br />
+      <sub><b>三平台聚合搜索（网易云 / QQ / B 站）</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/console-settings-ts.webp" alt="Web 系统配置与头像上传" /><br />
+      <sub><b>全 Web 系统配置 · 一键热重连</b></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="docs/screenshots/v1.2-live/ts3-webspeak-live.webp" alt="WebSpeak 浏览器端实景" /><br />
+      <sub><b>配合 WebSpeak 浏览器直连听歌</b></sub>
+    </td>
+  </tr>
+</table>
 
 <div align="center">
   <br />
   <img src="docs/screenshots/v1.2/player-mobile.png" width="280" alt="TSBot 移动端全景播放页" />
   <br />
-  <sub><b>移动端全景播放页</b> — 底部贴合播控栏与居中提示条</sub>
+  <sub><b>移动端全景播放页</b> — 底部贴合播控栏与自适应布局</sub>
 </div>
 
 </details>
@@ -120,15 +149,29 @@
 
 | 能力维度 | 说明 |
 | --- | --- |
-| **TeamSpeak 语音支持** | 通过独立的 Rust `voice-service` 原生连接 **TS3 / TS6** 频道播放立体声音频并收发聊天指令 |
-| **三平台音乐源** | **网易云音乐**（外接 `NeteaseCloudMusicApi`）、**QQ 音乐**（内建）与 **Bilibili 音频**（内建，含分 P / 合集 / 收藏夹 / AI 字幕） |
+| **TeamSpeak 语音支持** | 通过独立的 Rust `voice-service` 原生连接 **TS3 / TS6** 频道播放立体声音频、收发聊天指令，并支持可选 **人声闪避（Voice Ducking）** 与 **频道无人自动暂停/恢复** |
+| **多平台音乐源** | **网易云音乐**（外接 `NeteaseCloudMusicApi`）、**QQ 音乐**（内建，含 24h 托管自动续期）、**酷狗音乐**（内建直连 + KRC 歌词解码）、**Jellyfin 私有曲库**（可选，支持电台与同步歌词）与 **Bilibili 音频**（内建，含分 P / 合集 / 收藏夹 / AI 字幕） |
 | **全景播放页** | **5 套可切换布局**（经典两栏 / 居中画板 / 逐字流体 / 黑胶唱机 / Hi-Fi 磁带机）+ **4 种动态渲染背景** + **24 组预设** + **OKLab 封面自动取色** |
-| **16 套高对比度主题** | 内置 **8 浅 8 深**共 16 套控制台主题（通过 WCAG 对比度校验）、自适应 4 柱声波 Logo、常驻侧栏与全宽底部播放栏 |
-| **播控与输出音效** | 四态播控循环、滚轮微调音量与数字滚动动画，控制台与播放页统一的毛玻璃「输出音效」浮层（支持 `audio_fx_admin_only` 权限锁定） |
+| **16 套高对比度主题** | 内置 **8 浅 8 深**共 16 套控制台主题（通过 WCAG 对比度校验）、**中英双语界面（i18n，支持 `?lang=en` 与一键切换）**、自适应 4 柱声波 Logo |
+| **通用音源与快捷点歌** | 内建 **`yt-dlp`**（YouTube / SoundCloud / 播客等千余站点）、**直链 / 网络电台**（SSRF 防护）、**本地音频库**、可选 **网页拖拽上传音视频临时播歌**（视频自动抽音轨、播完自动清理），以及 **App 分享文案/短链自动识别**与聊天 `!play #序号` |
+| **队列清单与续播** | 支持可选 **保存/替换/追加已存队列清单**（Web + `!save` / `!load` / `!queues`）及 **服务重启自动恢复队列播放** |
+| **可选 Discord 驱动** | 复用同一 gRPC 语音契约，搭配 `docker-compose.discord.yml` 即可接入 Discord（支持强制 **DAVE 端到端语音加密**、原生 `/slash` 斜杠指令、原地更新交互式 Embed 播控卡片、自动跟随/空频道暂停与退频道、语音频道状态栏） |
+| **NAS / 面板商店** | [deploy/appstores/](deploy/appstores/README.md) 内置 **1Panel / CasaOS / Unraid / 飞牛 fnOS / 绿联 / 群晖** 粘贴即用模板 |
+| **播控、预设与响度均衡** | 四态播控循环、滚轮微调音量、Web 可视化自定义聊天指令前缀与别名、毛玻璃「输出音效」与 7 档一键预设（Nightcore / Slowed+Reverb / 8D / 重低音 / Karaoke / 蒸汽波）、可选 Loudnorm 自动响度均衡、Spotify 链接桥接与 YouTube SponsorBlock |
 | **多服务器单入口** | 一个 Compose 项目、一个 Web 入口管理多台独立 TSBot 实例，支持顶部切换、个人 Cookie 隔离、健康检查与日志轮转 |
 | **外部集成 API** | 稳定的 `/external/*` 接口（搜索 / 入队 / 状态 / 历史 / 重播）与完整 OpenAPI 文档 |
 
-> 历史版本说明：[v1.2.0 主题系统与全景播放页](docs/releases/v1.2.0.md) · [v1.1.0 B 站深度适配与播放模式对齐](docs/releases/v1.1.0.md) · [v1.0.0 初始化版本发布说明](docs/releases/v1.0.0.md)
+> 历史版本说明：[CHANGELOG.md](CHANGELOG.md) · [v1.4.1 7 语种 i18n、全平台聚合搜索、Web 效率套件与设置开关补齐](docs/releases/v1.4.1.md) · [v1.4.0 语音行为、Jellyfin/酷狗/Spotify、Web 指令自定义、Discord 深度升级与一键预设](docs/releases/v1.4.0.md) · [v1.3.1 1Panel/CasaOS 模板修复](docs/releases/v1.3.1.md) · [v1.3.0 通用音源、中英双语、Discord 驱动与 ARM64](docs/releases/v1.3.0.md) · [v1.2.0 主题系统与全景播放页](docs/releases/v1.2.0.md) · [v1.1.0 B 站深度适配与播放模式对齐](docs/releases/v1.1.0.md) · [v1.0.0 初始化版本发布说明](docs/releases/v1.0.0.md)
+
+## 对比传统方案
+
+| 对比维度 | TSBot（NeteaseTSBot） | 传统 `TS3AudioBot` + 第三方插件 |
+| --- | --- | --- |
+| **架构解耦** | Rust 语音服务 + FastAPI 后端 + Vue 3 前端三服务拆分，独立升级 | 主体、插件与音乐 API 强耦合，版本变动易整条链路失效 |
+| **TS3 / TS6 支持** | 原生 Rust 客户端直连，免老旧 C++ SDK，同时适配 TS3 / TS6 | 需额外折腾补丁或兼容配置 |
+| **音乐源维护** | **内建** QQ 音乐与 B 站（含分 P / 合集 / 收藏夹 / AI 字幕），外接标准网易云 API | 依赖社区第三方插件，关键网易云插件易停更失联 |
+| **交互与可视化** | 聊天指令 + 现代 Web 控制台、16 套主题、黑胶/磁带/AMLL 全景播放页与实时音效 | 以命令行盲敲指令为主，缺少可视化搜歌、歌词与音效调节 |
+| **多服与运维** | 全 Web 配置与扫码授权、单入口管理多台 TS 服务器、一键热重连 | 多靠手改配置文件与多套独立进程 |
 
 <a id="先把机器人跑起来"></a>
 
@@ -145,9 +188,20 @@ cp tsbot.env.example tsbot.env
 在 `tsbot.env` 中把 `TSBOT_COOKIE_KEY` 改为自己的随机密钥（可用 `openssl rand -hex 32` 生成），然后使用预构建镜像启动：
 
 ```bash
+# 默认 TeamSpeak 启动（含内建 yt-dlp / 本地音频 / 直链 / QQ 音乐 / B 站，内置 restart 与日志轮转）
 docker compose -f docker-compose.prebuilt.yml up -d
+
+# 可选：改用 Discord 语音驱动（支持 DAVE E2EE）
+# docker compose -f docker-compose.prebuilt.yml -f docker-compose.discord.yml up -d
+
+# 如需同时拉起网易云 API 容器（binaryify/netease_cloud_music_api），加上 netease profile：
+# docker compose -f docker-compose.prebuilt.yml --profile netease up -d
+# （启动后在 Web 系统配置将网易云 API 地址填为 http://ncm-api:3000/）
+
 docker compose -f docker-compose.prebuilt.yml ps
 ```
+
+> **NAS / 面板用户**（1Panel、CasaOS / ZimaOS、Unraid、飞牛 fnOS、绿联、群晖）：无需 `git clone`，直接使用 [deploy/appstores/](deploy/appstores/README.md) 中的对应模板即可一键部署；本地音频放入 `./music`（只读挂载 `/app/music`）即刻在网页浏览播放。
 
 1. 打开 `http://<服务器地址>:8080`。
 2. 在服务器的 `logs/initial-admin-password.txt` 读取初始密码，以 `admin` 登录并修改密码。
@@ -186,14 +240,28 @@ docker compose -f docker-compose.prebuilt.yml ps
 # 方式 A：使用 npx 直接启动
 npx NeteaseCloudMusicApi@latest
 
-# 方式 B：使用 Docker（常见镜像：binaryify/neteasecloudmusicapi）
-# docker run -d --name ncm-api -p 3000:3000 binaryify/neteasecloudmusicapi
+# 方式 B：使用 Docker（或在 docker-compose.prebuilt.yml 中启用 --profile netease）
+# docker run -d --name ncm-api -p 3000:3000 binaryify/netease_cloud_music_api:latest
 ```
 
-#### QQ 音乐（内建）
+#### QQ 音乐（内建 + 托管自动续期）
 
 - 后端直接提供搜索、歌曲详情、歌单详情、歌词、专辑/歌手/MV 信息与播放链接，无需额外部署独立 QQ 音乐 API 服务。
 - 播放链接、用户歌单等依赖登录态的能力通常需要管理员 QQ 音乐 Cookie，可在 Web 控制台扫码登录或通过 `/admin/qqmusic/*` 接口写入。
+- **托管自动续期状态面板**：通过扫码登录拿到 OAuth 续期凭据后，后端会每 24 小时或在到期前自动续期；授权页实时展示续期状态（运行中 / 重试中 / 需重新扫码 / 仅手动 Cookie）、上次与下次续期时间，并提供「立即续期」按钮。
+
+#### 酷狗音乐（内建直连）
+
+- 内建纯 Python 酷狗直连适配器，**无需额外部署 API 容器**，支持搜索、播放、推荐歌单、私人电台 FM、KRC 加密歌词解码为 LRC，以及可选的扫码/Cookie 登录。
+
+#### Jellyfin 私有音乐库（可选）
+
+- 在「系统配置 → 音乐接口配置 → Jellyfin」中开启，支持 **API Key + User ID** 或 **用户名密码** 两种认证方式与「测试连接」按钮。
+- 支持搜索曲目、浏览专辑与歌单、Instant Mix 电台、直连或转码串流、同步歌词、封面后端代理（不向浏览器暴露 API Key）与播放进度回传。
+
+#### 网页拖拽上传本地音视频临时播歌（可选）
+
+- 在「系统配置 → 队列与上传」开启后，搜索页新增「拖拽上传」标签，支持拖拽音频或视频文件（视频自动通过 FFmpeg 无损抽音轨，支持立即播放 / 下一首 / 加入队尾），歌曲播放结束、停止、移除或清空队列后自动清理临时文件。
 
 #### Bilibili 音频（内建）
 
@@ -212,7 +280,10 @@ npx NeteaseCloudMusicApi@latest
 | `歌单 id:<ID>` | `playlist id:<ID>` | 直接按网易云歌单 ID 加入队列，无需先搜索（如 `歌单 id:123456789`，ID 须为正整数）。 |
 | `选择 <编号>` | `select <number>` | 从最近一次歌单搜索结果中选择歌单并加入可用曲目；空闲时自动播放。 |
 | `播放` | `play` | 无参数时立即播放队列中的第一首歌曲。 |
-| `播放 <ID或关键词>` | `play <ID or keywords>` | 检索并立即播放指定歌曲。 |
+| `播放 <ID/关键词/分享链接/#序号>` | `play <ID / keywords / share URL / #N>` | 检索并立即播放；支持直接粘贴网易云/QQ/B站/酷狗 App 分享文案或短链（`163cn.tv`、`c*.y.qq.com`、`b23.tv`、`t*.kugou.com`），或配合搜索缓存使用 `#1`～`#10` 快捷选曲。 |
+| `搜索 [-n\|-q\|-k\|-j] <关键词>` | `search [-n\|-q\|-k\|-j] <keywords>` | 按平台检索歌曲（网易云 / QQ / 酷狗 / Jellyfin）并缓存结果供 `#序号` 点播；长消息自动按 UTF-8 字节分段防截断。 |
+| `酷狗 <关键词>` / `jellyfin <关键词>` | `kg <keywords>` / `jf <keywords>` | 直接点播酷狗或 Jellyfin 曲目（对应 `kgadd` / `jfadd` 仅加入队尾）。 |
+| `保存队列 <名称>` / `加载队列 [-a] <名称>` / `队列清单` | `save <name>` / `load [-a] <name>` / `queues` | 保存当前队列为清单、替换或追加（`-a`）已存清单、列出所有已存清单（需开启队列清单开关）。 |
 | `清空` | `clear` | 清空播放队列、停止当前播放、取消正在加载的曲目并重置随机队列。 |
 | `随机` / `随机播放` | `random` / `shuffle` | 切换为随机播放；空闲时立即从当前队列随机选曲。 |
 | `顺序` / `顺序播放` | `order` | 切换回顺序播放。 |
@@ -277,6 +348,8 @@ python scripts/multi_server.py --init-env
 | [docs/levels.md](docs/levels.md) | TeamSpeak 用户等级与指令权限系统（PR #19） |
 | [web/README.md](web/README.md) | 前端构建、开发代理与页面说明 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献流程、代码规范与新手任务推荐 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本发布历史索引 |
+| [SECURITY.md](SECURITY.md) | 安全模型、密钥管理与漏洞上报说明 |
 
 <a id="快速开始推荐"></a>
 
@@ -401,7 +474,8 @@ make all
   <b>🌟 推荐项目 / Related Project</b><br><br>
   <a href="https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak">
     <img src="https://gh-card.dev/repos/EchoSixHIYA/WebSpeak-client-for-TeamSpeak.svg?fullname=true" alt="WebSpeak-client-for-TeamSpeak" />
-  </a>
+  </a><br />
+  <sub><a href="https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak">EchoSixHIYA/WebSpeak-client-for-TeamSpeak</a> — 开源 TeamSpeak 浏览器语音客户端</sub>
 </p>
 
 ## Docker 部署
@@ -447,8 +521,8 @@ Compose 默认启动 3 个服务：
 # Docker Hub（默认 latest）
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# 固定版本，例如 v1.2.0
-TSBOT_IMAGE_TAG=v1.2.0 docker compose -f docker-compose.prebuilt.yml up -d
+# 固定版本，例如 v1.4.1
+TSBOT_IMAGE_TAG=v1.4.1 docker compose -f docker-compose.prebuilt.yml up -d
 
 # 切换到 GHCR
 TSBOT_IMAGE_REGISTRY=ghcr.io \
@@ -461,11 +535,13 @@ docker compose -f docker-compose.prebuilt.yml up -d
 - `docker.io/<namespace>/neteasetsbot-backend:<tag>`
 - `docker.io/<namespace>/neteasetsbot-web:<tag>`
 - `docker.io/<namespace>/neteasetsbot-voice-service:<tag>`
+- `docker.io/<namespace>/neteasetsbot-discord-voice:<tag>`（可选，Discord DAVE E2EE 驱动）
 - `ghcr.io/<owner>/neteasetsbot-backend:<tag>`
 - `ghcr.io/<owner>/neteasetsbot-web:<tag>`
 - `ghcr.io/<owner>/neteasetsbot-voice-service:<tag>`
+- `ghcr.io/<owner>/neteasetsbot-discord-voice:<tag>`（可选）
 
-> 说明：GitHub **Packages** 页仅展示 GHCR 包；每个服务拆分为 **3 个独立镜像仓库** 属于正常结构；GitHub **Releases** 另提供 `tsbot-<version>-linux-amd64.tar.gz` 与 `SHA256SUMS.txt` 软件包（自 v1.0.0 起包含完整源码、多服务器部署工具、预编译 Voice 二进制与 Web 产物，具体用法见 [HOWTOSTART.md](HOWTOSTART.md)）。
+> 说明：预构建镜像工作流面向 `linux/amd64` 与 `linux/arm64` 发布（自 **`v1.3.0`** 与 `latest` 起提供双架构 manifest；历史 `v1.2.0` 及更早 tag 仅含 `amd64`）；GitHub **Packages** 页仅展示 GHCR 包；拆分为 **4 个独立镜像仓库** 属于正常结构；GitHub **Releases** 另提供 `tsbot-<version>-linux-amd64.tar.gz` 与 `SHA256SUMS.txt` 软件包（自 v1.0.0 起包含完整源码、多服务器部署工具、预编译 Voice 二进制与 Web 产物，具体用法见 [HOWTOSTART.md](HOWTOSTART.md)）。
 
 ## 默认端口与日志
 
@@ -564,8 +640,9 @@ docker compose -f docker-compose.prebuilt.yml up -d
 | [@yichen11818](https://github.com/yichen11818) | 项目发起与维护、核心功能开发、部署支持、文档和社区反馈处理。 |
 | [@BreadAira](https://github.com/BreadAira) | 修复网易云 Cookie 解析、B 站封面加载和 Docker 环境音频共享、Chromium 等问题（[PR #9](https://github.com/yichen11818/NeteaseTSBot/pull/9)、[Issue #8](https://github.com/yichen11818/NeteaseTSBot/issues/8)）。 |
 | [@Marius128](https://github.com/Marius128) | 贡献可选的 TeamSpeak 用户等级系统、B 站聊天点播，以及相应文档和测试（[PR #19](https://github.com/yichen11818/NeteaseTSBot/pull/19)）。 |
-| [@nitonitori](https://github.com/nitonitori) | 贡献网易云风控时的自动音质回退、按 ID 直接导入歌单、可配置的播放恢复与冷却、网易云与 QQ 音乐独立默认音质，可配置 PCM 预缓冲与背压，以及后端 Playwright 镜像构建修复（[PR #22](https://github.com/yichen11818/NeteaseTSBot/pull/22)、[#23](https://github.com/yichen11818/NeteaseTSBot/pull/23)、[#26](https://github.com/yichen11818/NeteaseTSBot/pull/26)、[#27](https://github.com/yichen11818/NeteaseTSBot/pull/27)、[#29](https://github.com/yichen11818/NeteaseTSBot/pull/29)、[#31](https://github.com/yichen11818/NeteaseTSBot/pull/31)，均已合并）。感谢同步完善文档与回归测试，并根据评审修复边界问题。 |
+| [@nitonitori](https://github.com/nitonitori) | 贡献网易云风控时的自动音质回退、按 ID 直接导入歌单、可配置的播放恢复与冷却、网易云与 QQ 音乐独立默认音质，可配置 PCM 预缓冲与背压，后端 Playwright 镜像构建修复，以及 TeamSpeak 聊天与 Web 分享的 QQ 音乐歌单导入修复（[PR #22](https://github.com/yichen11818/NeteaseTSBot/pull/22)、[#23](https://github.com/yichen11818/NeteaseTSBot/pull/23)、[#26](https://github.com/yichen11818/NeteaseTSBot/pull/26)、[#27](https://github.com/yichen11818/NeteaseTSBot/pull/27)、[#29](https://github.com/yichen11818/NeteaseTSBot/pull/29)、[#31](https://github.com/yichen11818/NeteaseTSBot/pull/31)、[#44](https://github.com/yichen11818/NeteaseTSBot/pull/44)，均已合并）。感谢同步完善文档与回归测试，并根据评审修复边界问题。 |
 | [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | 贡献多服务器网易云个人 Cookie 隔离、自动音质风控后的旧码率接口回退，多服务器健康检查、重启策略与日志轮转，喜欢列表搜索、排序、自动追加和服务器切换器改进，以及音量条样式和鼠标滚轮调节支持（[PR #32](https://github.com/yichen11818/NeteaseTSBot/pull/32)、[#33](https://github.com/yichen11818/NeteaseTSBot/pull/33)、[#34](https://github.com/yichen11818/NeteaseTSBot/pull/34)、[#35](https://github.com/yichen11818/NeteaseTSBot/pull/35)、[#40](https://github.com/yichen11818/NeteaseTSBot/pull/40)，均已合并）。感谢完善多服务器运维与前端交互体验。 |
+| [@JCXYOZH](https://github.com/JCXYOZH) | 修复登录、改密、CSRF 与 API Token 常量时间比较在非 ASCII 输入下抛出 500 的问题，并补充完整回归测试（[PR #43](https://github.com/yichen11818/NeteaseTSBot/pull/43)，已合并）。 |
 
 ### 功能提案、问题反馈与验证
 
@@ -580,6 +657,28 @@ docker compose -f docker-compose.prebuilt.yml up -d
 | [@ZhuMengMeng666](https://github.com/ZhuMengMeng666) | 补充单次部署连接多个 TeamSpeak 服务器的多机器人使用需求（[Issue #18](https://github.com/yichen11818/NeteaseTSBot/issues/18)）。 |
 
 也感谢所有试用、讨论和分享项目的朋友。欢迎通过 [贡献指南](CONTRIBUTING.md) 继续参与，或提交 PR 补充遗漏的贡献记录。
+
+### 开源借鉴与特别致谢
+
+- **[ZHANGTIANYAO1/teamspeak-music-bot](https://github.com/ZHANGTIANYAO1/teamspeak-music-bot)**（MIT）— 人声闪避、频道无人自动暂停、已存队列清单与重启续播、Jellyfin 曲库适配、拖拽上传临时音视频、QQ 音乐托管自动续期、App 分享短链解析与酷狗直连等能力参考了该项目的思路与实现。
+- **[MakcRe/KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)**（MIT）— 酷狗音乐客户端加密、签名与 KRC 歌词解码协议参考。
+- **[Jellyfin](https://jellyfin.org/)** — 开源媒体服务器，提供开放的音乐库与播放汇报 API。
+- **[ChocoMeow/Vocard](https://github.com/ChocoMeow/Vocard)** / **[museofficial/muse](https://github.com/museofficial/muse)** / **[Ariastarcos/mirasaki-music-bot](https://github.com/Ariastarcos/mirasaki-music-bot)** — Discord 交互式 Embed 播控卡片、原生 Slash Commands、Spotify 桥接、SponsorBlock、Loudnorm 响度均衡与一键音效预设等交互体验参考。
+
+### 社区支持与友情链接
+
+- **[LINUX DO](https://linux.do/)** — 新的理想型社区（真诚、友善、团结、专业），感谢社区与各位佬友对开源项目的交流与支持。
+- **[GitHub Discussions](https://github.com/yichen11818/NeteaseTSBot/discussions)** — 使用交流、经验分享与功能建议。
+
+## Star History
+
+<a href="https://www.star-history.com/#yichen11818/NeteaseTSBot&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=yichen11818/NeteaseTSBot&type=Date" />
+ </picture>
+</a>
 
 ## License
 

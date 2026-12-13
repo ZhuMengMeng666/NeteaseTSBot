@@ -5,6 +5,7 @@ import { apiGet, apiPost } from '../api'
 import { neteaseQualityPayload } from '../utils/neteaseQuality'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import { 
+  BarChart3,
   Clock, 
   Play, 
   Plus, 
@@ -15,13 +16,28 @@ import {
   ExternalLink,
 } from 'lucide-vue-next'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
+import FloatingToast from '../components/FloatingToast.vue'
+import HistoryStatsPanel, { type HistoryStatsTopTrack } from '../components/HistoryStatsPanel.vue'
 import { useTransientMessage } from '../composables/useTransientMessage'
-import { getFavoriteSongKey, getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
+import {
+  buildTrackFavoritePayload,
+  getFavoriteSongKey,
+  getFavoriteSongs,
+  isFavoriteSong,
+  parseTrackRef,
+  toggleFavoriteSong,
+} from '../utils/favorites'
+import { useI18n } from '../i18n'
 
+const { bi, isEn, locale } = useI18n()
+const activeTab = ref<'timeline' | 'insights'>('timeline')
+const statsPanelRef = ref<InstanceType<typeof HistoryStatsPanel> | null>(null)
+const replayingTrackId = ref('')
 const error = ref('')
 const history = ref<any[]>([])
 const loading = ref(false)
 const { message: actionError, showMessage: showActionError } = useTransientMessage()
+const { message: actionToast, showMessage: showActionToast, clearMessage: clearActionToast } = useTransientMessage()
 const favoriteSongKeys = ref<Set<string>>(new Set())
 
 function refreshFavoriteSongIds() {
@@ -53,7 +69,7 @@ async function playTrack(track: any) {
     await apiPost(`/history/${track.id}/replay?${replayQuery(track, true)}`, {})
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`点歌失败: ${msg}`)
+    showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
   }
 }
 
@@ -62,16 +78,114 @@ async function addToQueue(track: any) {
     await apiPost(`/history/${track.id}/replay?${replayQuery(track, false)}`, {})
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`添加到队列失败: ${msg}`)
+    showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
+  }
+}
+
+async function replayTopTrack(track: HistoryStatsTopTrack, playNow: boolean) {
+  const tid = String(track?.track_id || '').trim()
+  if (!tid) return
+  replayingTrackId.value = tid
+  try {
+    const matchedHistory = history.value.find((row) => String(row?.track_id || '').trim() === tid)
+    if (matchedHistory?.id) {
+      await apiPost(`/history/${matchedHistory.id}/replay?${replayQuery(matchedHistory, playNow)}`, {})
+    } else {
+      const parsed = parseTrackRef(tid)
+      const source = String(track.source || parsed.source || '').trim().toLowerCase()
+      if (source === 'netease' && parsed.song_id) {
+        await apiPost('/queue/netease', {
+          track_id: parsed.song_id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url || '',
+          play_now: playNow,
+          ...neteaseQualityPayload(),
+        })
+      } else if (source === 'qqmusic' && parsed.song_mid) {
+        await apiPost('/queue/qqmusic', {
+          song_mid: parsed.song_mid,
+          title: track.title,
+          artist: track.artist,
+          play_now: playNow,
+          ...qqmusicQualityPayload(),
+        })
+      } else if (source === 'bilibili' && parsed.video_id) {
+        await apiPost('/queue/bilibili', {
+          video_id: parsed.video_id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url || '',
+          play_now: playNow,
+        })
+      } else if (source === 'kugou' && parsed.song_id) {
+        await apiPost('/queue/kugou', {
+          song_id: parsed.song_id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url || '',
+          play_now: playNow,
+        })
+      } else if (source === 'jellyfin' && parsed.item_id) {
+        await apiPost('/queue/jellyfin', {
+          item_id: parsed.item_id,
+          title: track.title,
+          artist: track.artist,
+          cover_url: track.cover_url || '',
+          play_now: playNow,
+        })
+      } else if (source === 'local') {
+        const pathSuffix = tid.slice('local:'.length).trim()
+        if (!pathSuffix) {
+          throw new Error(bi('该本地曲目缺少路径信息，请从最近播放列表重播', 'Missing local file path'))
+        }
+        await apiPost('/queue/local', { path: pathSuffix, play_now: playNow })
+      } else {
+        throw new Error(bi('该曲目不在最近播放记录中，暂不支持直接重播', 'Track is no longer in recent history and cannot be replayed directly'))
+      }
+    }
+    showActionToast(
+      playNow
+        ? bi(`正在重播：${track.title}`, `Replaying: ${track.title}`)
+        : bi(`已加入队列：${track.title}`, `Added to queue: ${track.title}`),
+    )
+  } catch (e: any) {
+    const msg = String(e?.message ?? e)
+    showActionError(
+      playNow
+        ? bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`)
+        : bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`),
+    )
+  } finally {
+    replayingTrackId.value = ''
+  }
+}
+
+function refreshCurrentTab() {
+  if (activeTab.value === 'insights') {
+    void statsPanelRef.value?.reload()
+  } else {
+    void load()
   }
 }
 
 function formatDateTime(dateString: string): string {
   const date = new Date(dateString)
-  return date.toLocaleString('zh-CN', {
+  return date.toLocaleString(locale.value, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+function formatTime(dateString: string): string {
+  if (!isEn.value) {
+    return formatDateTime(dateString).split(' ')[1] || ''
+  }
+  const date = new Date(dateString)
+  return date.toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit'
   })
@@ -84,9 +198,9 @@ function getRelativeTime(dateString: string): string {
   const diffHours = Math.floor(diffMs / (1000 * 60 * 60))
   const diffDays = Math.floor(diffHours / 24)
   
-  if (diffHours < 1) return '刚刚'
-  if (diffHours < 24) return `${diffHours}小时前`
-  if (diffDays < 7) return `${diffDays}天前`
+  if (diffHours < 1) return bi('刚刚', 'Just now')
+  if (diffHours < 24) return bi(`${diffHours}小时前`, `${diffHours}h ago`)
+  if (diffDays < 7) return bi(`${diffDays}天前`, `${diffDays}d ago`)
   return formatDateTime(dateString)
 }
 
@@ -108,14 +222,19 @@ function getTrackWebpageUrl(track: any): string {
   return `https://www.bilibili.com/video/${videoId}`
 }
 
+function toFavoritePayload(track: any) {
+  return buildTrackFavoritePayload({ ...track, duration: track?.duration })
+}
+
 function isLocalFav(track: any): boolean {
-  const key = getFavoriteSongKey(track)
+  const payload = toFavoritePayload(track)
+  const key = getFavoriteSongKey(payload)
   if (!key) return false
-  return favoriteSongKeys.value.has(key) || isFavoriteSong(track)
+  return favoriteSongKeys.value.has(key) || isFavoriteSong(payload)
 }
 
 function toggleLocalFav(track: any) {
-  toggleFavoriteSong(track)
+  toggleFavoriteSong(toFavoritePayload(track))
   refreshFavoriteSongIds()
 }
 
@@ -129,36 +248,84 @@ onMounted(() => {
   <div class="h-full flex flex-col bg-gray-50">
     <!-- Header -->
     <div class="bg-white border-b border-gray-200 px-4 md:px-6 py-4 sticky top-0 z-20 transition-colors">
-      <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+      <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
           <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
-            <Clock :size="18" />
+            <Clock v-if="activeTab === 'timeline'" :size="18" />
+            <BarChart3 v-else :size="18" />
           </div>
           <div class="flex items-center gap-3 min-w-0">
-            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">最近播放</h1>
-            <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
-              记录您最近收听的 200 首歌曲
+            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">{{ bi('最近播放', 'Recently Played') }}</h1>
+            <span class="hidden lg:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
+              {{
+                activeTab === 'timeline'
+                  ? bi('记录您最近收听的 200 首歌曲', 'Your 200 most recently played tracks')
+                  : bi('查看热门曲目、点歌排行与活跃时段', 'Top tracks, requester leaderboard & peak hours')
+              }}
             </span>
           </div>
         </div>
-        <button
-          @click="load"
-          :disabled="loading"
-          class="btn-secondary text-sm py-1.5 px-3 shrink-0"
-        >
-          <RefreshCw :size="16" :class="{ 'animate-spin': loading }" />
-          <span class="hidden sm:inline">刷新</span>
-        </button>
+
+        <div class="flex items-center gap-2 shrink-0 ml-auto">
+          <div
+            class="theme-filter-group inline-flex items-center rounded-xl p-1 gap-0.5"
+            role="tablist"
+            :aria-label="bi('历史视图切换', 'History view tabs')"
+          >
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'timeline'"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap',
+                activeTab === 'timeline' ? 'theme-filter-tab-active' : 'theme-filter-tab',
+              ]"
+              @click="activeTab = 'timeline'"
+            >
+              <Clock :size="14" />
+              <span>{{ bi('播放记录', 'Timeline') }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'insights'"
+              :class="[
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap',
+                activeTab === 'insights' ? 'theme-filter-tab-active' : 'theme-filter-tab',
+              ]"
+              @click="activeTab = 'insights'"
+            >
+              <BarChart3 :size="14" />
+              <span>{{ bi('听歌统计', 'Insights') }}</span>
+            </button>
+          </div>
+
+          <button
+            @click="refreshCurrentTab"
+            :disabled="activeTab === 'timeline' && loading"
+            class="btn-secondary text-sm py-1.5 px-3 shrink-0"
+          >
+            <RefreshCw :size="16" :class="{ 'animate-spin': activeTab === 'timeline' && loading }" />
+            <span class="hidden sm:inline">{{ bi('刷新', 'Refresh') }}</span>
+          </button>
+        </div>
       </div>
     </div>
 
     <!-- Content -->
     <div class="flex-1 overflow-y-auto px-4 md:px-6 py-5 pb-8 scrollbar-thin">
+      <HistoryStatsPanel
+        v-if="activeTab === 'insights'"
+        ref="statsPanelRef"
+        :replaying-track-id="replayingTrackId"
+        @replay="replayTopTrack"
+      />
+
       <!-- Loading state -->
-      <div v-if="loading && !history.length" class="h-64 flex items-center justify-center">
+      <div v-else-if="loading && !history.length" class="h-64 flex items-center justify-center">
         <div class="flex flex-col items-center gap-3">
           <div class="animate-spin rounded-full h-8 w-8 border-2 border-blue-600 border-t-transparent"></div>
-          <div class="text-sm text-gray-500 font-medium">加载记录中...</div>
+          <div class="text-sm text-gray-500 font-medium">{{ bi('加载记录中...', 'Loading history...') }}</div>
         </div>
       </div>
 
@@ -166,7 +333,7 @@ onMounted(() => {
       <div v-else-if="error" class="bg-red-50 border border-red-200 rounded-xl p-4 text-center max-w-lg mx-auto my-8">
         <div class="flex items-center justify-center gap-2 text-red-800 font-medium mb-1">
           <AlertCircle :size="18" />
-          加载失败
+          {{ bi('加载失败', 'Failed to load') }}
         </div>
         <div class="text-red-600 text-sm">{{ error }}</div>
       </div>
@@ -176,8 +343,8 @@ onMounted(() => {
         <div class="w-16 h-16 bg-blue-50 rounded-2xl flex items-center justify-center mb-5 text-blue-600 border border-blue-200">
           <Clock :size="30" />
         </div>
-        <div class="text-gray-900 text-lg font-semibold mb-1.5">暂无播放记录</div>
-        <div class="text-sm text-gray-500">开始播放音乐后，这里会显示您的播放历史</div>
+        <div class="text-gray-900 text-lg font-semibold mb-1.5">{{ bi('暂无播放记录', 'No playback history yet') }}</div>
+        <div class="text-sm text-gray-500">{{ bi('开始播放音乐后，这里会显示您的播放历史', 'Tracks you play will appear here') }}</div>
       </div>
 
       <!-- History content -->
@@ -185,11 +352,11 @@ onMounted(() => {
         <div class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
           <div class="music-list-head hidden lg:grid music-grid-history px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
             <span class="text-center">#</span>
-            <span>标题</span>
-            <span>歌手</span>
-            <span>专辑</span>
-            <span class="text-right">播放时间</span>
-            <span class="text-right">操作</span>
+            <span>{{ bi('标题', 'Title') }}</span>
+            <span>{{ bi('歌手', 'Artist') }}</span>
+            <span>{{ bi('专辑', 'Album') }}</span>
+            <span class="text-right">{{ bi('播放时间', 'Played') }}</span>
+            <span class="text-right">{{ bi('操作', 'Actions') }}</span>
           </div>
 
           <div class="divide-y divide-gray-100">
@@ -243,7 +410,7 @@ onMounted(() => {
 
               <div class="hidden lg:flex flex-col items-end whitespace-nowrap">
                 <span class="text-xs font-medium text-gray-600">{{ getRelativeTime(track.played_at) }}</span>
-                <span class="text-[10px] text-gray-400 font-mono mt-0.5">{{ formatDateTime(track.played_at).split(' ')[1] || '' }}</span>
+                <span class="text-[10px] text-gray-400 font-mono mt-0.5">{{ formatTime(track.played_at) }}</span>
               </div>
 
               <div class="flex items-center justify-end gap-1">
@@ -253,7 +420,7 @@ onMounted(() => {
                   target="_blank"
                   rel="noreferrer noopener"
                   class="music-list-action"
-                  title="查看原视频"
+                  :title="bi('查看原视频', 'Open original video')"
                 >
                   <ExternalLink :size="16" />
                 </a>
@@ -261,7 +428,7 @@ onMounted(() => {
                   type="button"
                   @click="addToQueue(track)"
                   class="music-list-action"
-                  title="添加到队列"
+                  :title="bi('添加到队列', 'Add to queue')"
                 >
                   <Plus :size="16" />
                 </button>
@@ -269,7 +436,7 @@ onMounted(() => {
                   type="button"
                   @click="playTrack(track)"
                   class="music-list-action"
-                  title="立即播放"
+                  :title="bi('立即播放', 'Play now')"
                 >
                   <Play :size="16" />
                 </button>
@@ -280,7 +447,7 @@ onMounted(() => {
                     'music-list-action',
                     isLocalFav(track) ? 'music-list-action--liked' : ''
                   ]"
-                  :title="isLocalFav(track) ? '取消本地收藏' : '本地收藏'"
+                  :title="isLocalFav(track) ? bi('取消本地收藏', 'Remove bookmark') : bi('本地收藏', 'Bookmark locally')"
                 >
                   <Heart :size="16" :fill="isLocalFav(track) ? 'currentColor' : 'none'" />
                 </button>
@@ -291,5 +458,6 @@ onMounted(() => {
       </div>
     </div>
   </div>
+  <FloatingToast :message="actionToast" type="success" @close="clearActionToast" />
   <FloatingErrorToast :message="actionError" />
 </template>

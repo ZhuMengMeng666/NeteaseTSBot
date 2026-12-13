@@ -17,17 +17,21 @@ import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import { apiPost } from '../api'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { buildNeteaseQueuePayload } from '../utils/queue'
+import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import {
   getFavoriteSongKey,
   getFavoritePlaylists,
   getFavoriteSongs,
+  parseTrackRef,
   removeFavoritePlaylist,
   removeFavoriteSong,
   toggleFavoritePlaylist,
   type FavoritePlaylist,
   type FavoriteSong,
 } from '../utils/favorites'
+import { formatSourceBadge, useI18n } from '../i18n'
 
+const { t, bi } = useI18n()
 const router = useRouter()
 
 const activeTab = ref<'songs' | 'playlists'>('songs')
@@ -56,8 +60,35 @@ function formatDuration(durationMs?: number): string {
   return `${minutes}:${seconds.toString().padStart(2, '0')}`
 }
 
+const EXPLICIT_NON_BILIBILI_SOURCES = new Set([
+  'qqmusic',
+  'kugou',
+  'jellyfin',
+  'ytdlp',
+  'url',
+  'local',
+  'upload',
+  'netease',
+])
+
 function isBilibiliSong(song: FavoriteSong): boolean {
-  return song.source === 'bilibili' || String(song.track_id || '').startsWith('bilibili:') || !!song.video_id
+  const parsed = parseTrackRef(song.track_id)
+  const explicit = String(song.source || parsed.source || '').trim().toLowerCase()
+  if (explicit && explicit !== 'bilibili') return false
+  return explicit === 'bilibili' || String(song.track_id || '').toLowerCase().startsWith('bilibili:') || !!song.video_id
+}
+
+function getSongSource(song: FavoriteSong): string {
+  const parsed = parseTrackRef(song.track_id)
+  const explicit = String(song.source || parsed.source || '').trim().toLowerCase()
+  if (explicit === 'bilibili') return 'bilibili'
+  if (EXPLICIT_NON_BILIBILI_SOURCES.has(explicit)) return explicit
+  if (explicit) return explicit
+  if (song.song_mid) return 'qqmusic'
+  if (song.item_id) return 'jellyfin'
+  if (song.path) return 'local'
+  if (isBilibiliSong(song)) return 'bilibili'
+  return 'netease'
 }
 
 function getSongArtists(song: FavoriteSong): string {
@@ -74,13 +105,25 @@ function getSongArtwork(song: FavoriteSong): string {
 }
 
 function getSongWebpageUrl(song: FavoriteSong): string {
-  return song.webpage_url || ''
+  const source = getSongSource(song)
+  const raw = String(
+    song.webpage_url
+    || (source === 'ytdlp' || source === 'url' ? song.source_url : '')
+    || '',
+  ).trim()
+  return /^https?:\/\//i.test(raw) ? raw : ''
+}
+
+function extractLocalPath(trackId?: string): string {
+  const raw = String(trackId || '').trim()
+  if (!raw.toLowerCase().startsWith('local:')) return ''
+  const suffix = raw.slice('local:'.length).trim()
+  if (!suffix || /^[0-9a-f]{16}$/i.test(suffix)) return ''
+  return suffix
 }
 
 function getSongSourceLabel(song: FavoriteSong): string {
-  if (isBilibiliSong(song)) return 'B站'
-  if (song.source === 'qqmusic') return 'QQ音乐'
-  return '网易云'
+  return formatSourceBadge(getSongSource(song))
 }
 
 function getBilibiliVideoId(song: FavoriteSong): string {
@@ -91,57 +134,143 @@ function getBilibiliVideoId(song: FavoriteSong): string {
   return token.toLowerCase().startsWith('bv') ? `BV${token.slice(2)}` : token.toLowerCase()
 }
 
+async function enqueueFavoriteSong(song: FavoriteSong, playNow: boolean) {
+  const source = getSongSource(song)
+  const parsed = parseTrackRef(song.track_id)
+
+  if (source === 'bilibili') {
+    const videoId = getBilibiliVideoId(song)
+    if (!videoId) {
+      throw new Error(bi('未找到 B 站视频 ID', 'Bilibili video ID not found'))
+    }
+    await apiPost('/queue/bilibili', {
+      video_id: videoId,
+      title: song.name,
+      artist: getSongArtists(song),
+      album: getSongAlbum(song),
+      play_now: playNow,
+      cover_url: getSongArtwork(song),
+      duration_ms: song.dt,
+    })
+    return
+  }
+
+  if (source === 'qqmusic') {
+    const songMid = String(song.song_mid || parsed.song_mid || '').trim()
+    if (!songMid) {
+      throw new Error(bi('未找到 QQ 音乐歌曲 MID', 'QQ Music song MID not found'))
+    }
+    await apiPost('/queue/qqmusic', {
+      song_mid: songMid,
+      title: song.name,
+      artist: getSongArtists(song),
+      album_mid: String(song.album_mid || ''),
+      play_now: playNow,
+      ...qqmusicQualityPayload(),
+      duration_ms: song.dt,
+    })
+    return
+  }
+
+  if (source === 'kugou') {
+    const songId = String(song.song_id || parsed.song_id || '').trim()
+    if (!songId) {
+      throw new Error(bi('未找到酷狗歌曲 ID', 'Kugou song ID not found'))
+    }
+    await apiPost('/queue/kugou', {
+      song_id: songId,
+      title: song.name,
+      artist: getSongArtists(song),
+      album: getSongAlbum(song),
+      duration_ms: song.dt,
+      cover_url: getSongArtwork(song),
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'jellyfin') {
+    const itemId = String(song.item_id || parsed.item_id || '').trim()
+    if (!itemId) {
+      throw new Error(bi('未找到 Jellyfin 曲目 ID', 'Jellyfin item ID not found'))
+    }
+    await apiPost('/queue/jellyfin', {
+      item_id: itemId,
+      title: song.name,
+      artist: getSongArtists(song),
+      album: getSongAlbum(song),
+      duration_ms: song.dt,
+      cover_url: getSongArtwork(song),
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'ytdlp') {
+    const targetUrl = String(song.webpage_url || song.source_url || '').trim()
+    if (!targetUrl) {
+      throw new Error(bi('未找到原视频链接', 'Original media URL not found'))
+    }
+    await apiPost('/queue/ytdlp', {
+      url: targetUrl,
+      title: song.name,
+      artist: getSongArtists(song),
+      album: getSongAlbum(song),
+      cover_url: getSongArtwork(song),
+      duration_ms: song.dt,
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'url') {
+    const streamUrl = String(song.source_url || song.webpage_url || '').trim()
+    if (!streamUrl) {
+      throw new Error(bi('未找到直链音频地址', 'Direct stream URL not found'))
+    }
+    await apiPost('/queue/url', {
+      url: streamUrl,
+      title: song.name,
+      artist: getSongArtists(song),
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'local') {
+    const localPath = String(song.path || song.source_url || extractLocalPath(song.track_id)).trim()
+    if (!localPath) {
+      throw new Error(bi('未找到本地音频路径', 'Local audio path not found'))
+    }
+    await apiPost('/queue/local', {
+      path: localPath,
+      play_now: playNow,
+    })
+    return
+  }
+
+  if (source === 'upload') {
+    throw new Error(bi('临时上传曲目不支持从收藏重播', 'Temporary uploads cannot be replayed from bookmarks'))
+  }
+
+  await apiPost('/queue/netease', buildNeteaseQueuePayload(song, playNow))
+}
+
 async function playSong(song: FavoriteSong) {
   try {
-    if (isBilibiliSong(song)) {
-      const videoId = getBilibiliVideoId(song)
-      if (!videoId) {
-        throw new Error('未找到 B 站视频 ID')
-      }
-
-      await apiPost('/queue/bilibili', {
-        video_id: videoId,
-        title: song.name,
-        artist: getSongArtists(song),
-        album: getSongAlbum(song),
-        play_now: true,
-        cover_url: getSongArtwork(song),
-        duration_ms: song.dt,
-      })
-      return
-    }
-
-    await apiPost('/queue/netease', buildNeteaseQueuePayload(song, true))
+    await enqueueFavoriteSong(song, true)
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`点歌失败: ${msg}`)
+    showActionError(bi(`点歌失败: ${msg}`, `Failed to play track: ${msg}`))
   }
 }
 
 async function addToQueue(song: FavoriteSong) {
   try {
-    if (isBilibiliSong(song)) {
-      const videoId = getBilibiliVideoId(song)
-      if (!videoId) {
-        throw new Error('未找到 B 站视频 ID')
-      }
-
-      await apiPost('/queue/bilibili', {
-        video_id: videoId,
-        title: song.name,
-        artist: getSongArtists(song),
-        album: getSongAlbum(song),
-        play_now: false,
-        cover_url: getSongArtwork(song),
-        duration_ms: song.dt,
-      })
-      return
-    }
-
-    await apiPost('/queue/netease', buildNeteaseQueuePayload(song, false))
+    await enqueueFavoriteSong(song, false)
   } catch (e: any) {
     const msg = String(e?.message ?? e)
-    showActionError(`添加到队列失败: ${msg}`)
+    showActionError(bi(`添加到队列失败: ${msg}`, `Failed to add to queue: ${msg}`))
   }
 }
 
@@ -176,14 +305,14 @@ onMounted(refresh)
             <Bookmark :size="18" />
           </div>
           <div class="flex items-center gap-3 min-w-0">
-            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">本地收藏</h1>
+            <h1 class="text-lg sm:text-xl font-semibold text-gray-900 tracking-tight whitespace-nowrap">{{ t('nav.favorites') }}</h1>
             <span class="hidden md:inline-block border-l border-gray-200 pl-3 text-xs text-gray-500 truncate">
-              仅保存在当前浏览器本地的歌曲与歌单
+              {{ bi('仅保存在当前浏览器本地的歌曲与歌单', 'Songs and playlists saved locally in this browser only') }}
             </span>
           </div>
         </div>
 
-        <div class="theme-filter-group inline-flex shrink-0 rounded-xl p-1" role="tablist" aria-label="本地收藏分类">
+        <div class="theme-filter-group inline-flex shrink-0 rounded-xl p-1" role="tablist" :aria-label="bi('本地收藏分类', 'Bookmark categories')">
           <button
             type="button"
             role="tab"
@@ -193,7 +322,7 @@ onMounted(refresh)
             @click="activeTab = 'songs'"
           >
             <Music :size="14" />
-            <span>歌曲</span>
+            <span>{{ bi('歌曲', 'Songs') }}</span>
             <span class="opacity-60">{{ sortedSongs.length }}</span>
           </button>
 
@@ -206,7 +335,7 @@ onMounted(refresh)
             @click="activeTab = 'playlists'"
           >
             <ListMusic :size="14" />
-            <span>歌单</span>
+            <span>{{ bi('歌单', 'Playlists') }}</span>
             <span class="opacity-60">{{ sortedPlaylists.length }}</span>
           </button>
         </div>
@@ -218,18 +347,18 @@ onMounted(refresh)
         <EmptyState
           v-if="sortedSongs.length === 0"
           :icon="Music"
-          title="暂无本地收藏歌曲"
-          description="你可以在网易云、QQ音乐或 B 站搜索结果里点击心形收藏到本地"
+          :title="bi('暂无本地收藏歌曲', 'No bookmarked songs yet')"
+          :description="bi('你可以在网易云、QQ音乐或 B 站搜索结果里点击心形收藏到本地', 'Click the heart icon on Netease, QQ Music, or Bilibili search results to bookmark tracks locally')"
         />
 
         <div v-else class="music-list-card bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden max-w-6xl mx-auto fade-in">
           <div class="music-list-head hidden lg:grid music-grid-std px-4 py-3 text-xs font-medium border-b border-gray-100 whitespace-nowrap">
             <span class="text-center">#</span>
-            <span>标题</span>
-            <span>歌手</span>
-            <span>专辑</span>
-            <span class="text-right">时长</span>
-            <span class="text-right">操作</span>
+            <span>{{ bi('标题', 'Title') }}</span>
+            <span>{{ bi('歌手', 'Artist') }}</span>
+            <span>{{ bi('专辑', 'Album') }}</span>
+            <span class="text-right">{{ bi('时长', 'Duration') }}</span>
+            <span class="text-right">{{ bi('操作', 'Actions') }}</span>
           </div>
 
           <div class="divide-y divide-gray-100">
@@ -272,13 +401,13 @@ onMounted(refresh)
                     </span>
                   </div>
                   <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
-                    {{ getSongArtists(song) || '未知作者' }}
+                    {{ getSongArtists(song) || bi('未知作者', 'Unknown artist') }}
                   </div>
                 </div>
               </div>
 
               <div class="hidden lg:block text-[13px] text-gray-600 truncate" :title="getSongArtists(song)">
-                {{ getSongArtists(song) || '未知作者' }}
+                {{ getSongArtists(song) || bi('未知作者', 'Unknown artist') }}
               </div>
 
               <div class="hidden lg:block text-[13px] text-gray-500 truncate" :title="getSongAlbum(song)">
@@ -291,12 +420,12 @@ onMounted(refresh)
 
               <div class="flex items-center justify-end gap-1">
                 <a
-                  v-if="isBilibiliSong(song) && getSongWebpageUrl(song)"
+                  v-if="(isBilibiliSong(song) || getSongSource(song) === 'ytdlp' || getSongSource(song) === 'url') && getSongWebpageUrl(song)"
                   :href="getSongWebpageUrl(song)"
                   target="_blank"
                   rel="noreferrer noopener"
                   class="music-list-action"
-                  title="打开原视频"
+                  :title="isBilibiliSong(song) ? bi('打开原视频', 'Open original video') : bi('打开原链接', 'Open original link')"
                 >
                   <ExternalLink :size="16" />
                 </a>
@@ -304,7 +433,7 @@ onMounted(refresh)
                 <button
                   type="button"
                   class="music-list-action"
-                  title="添加到队列"
+                  :title="bi('添加到队列', 'Add to queue')"
                   @click="addToQueue(song)"
                 >
                   <Plus :size="16" />
@@ -313,7 +442,7 @@ onMounted(refresh)
                 <button
                   type="button"
                   class="music-list-action"
-                  title="立即播放"
+                  :title="bi('立即播放', 'Play now')"
                   @click="playSong(song)"
                 >
                   <Play :size="16" />
@@ -322,7 +451,7 @@ onMounted(refresh)
                 <button
                   type="button"
                   class="music-list-action music-list-action--danger"
-                  title="取消收藏"
+                  :title="bi('取消收藏', 'Remove bookmark')"
                   @click="unfavSong(song)"
                 >
                   <Trash2 :size="16" />
@@ -337,8 +466,8 @@ onMounted(refresh)
         <EmptyState
           v-if="sortedPlaylists.length === 0"
           :icon="ListMusic"
-          title="暂无本地收藏歌单"
-          description="你可以在歌单广场或歌单详情页点击心形收藏到本地"
+          :title="bi('暂无本地收藏歌单', 'No bookmarked playlists yet')"
+          :description="bi('你可以在歌单广场或歌单详情页点击心形收藏到本地', 'Click the heart icon in Playlists or a playlist detail page to bookmark it locally')"
         />
 
         <div v-else class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4 md:gap-6 max-w-6xl mx-auto">
@@ -375,18 +504,18 @@ onMounted(refresh)
                 class="btn-secondary text-xs py-1 px-2 flex-1 justify-center"
                 @click="openPlaylist(pl)"
               >
-                查看
+                {{ bi('查看', 'View') }}
               </button>
               <button
                 class="btn-secondary text-xs py-1 px-2"
-                title="取消收藏"
+                :title="bi('取消收藏', 'Remove bookmark')"
                 @click="unfavPlaylist(pl.id)"
               >
                 <Trash2 :size="14" />
               </button>
               <button
                 class="btn-secondary text-xs py-1 px-2 text-red-500"
-                title="已收藏"
+                :title="bi('已收藏', 'Bookmarked')"
                 @click="togglePlaylist(pl)"
               >
                 <Heart :size="14" fill="currentColor" />
