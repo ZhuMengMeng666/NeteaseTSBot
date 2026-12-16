@@ -16,7 +16,7 @@ services:
   voice-service:
     build:
       context: .
-      dockerfile: Dockerfile.voice-service
+      dockerfile: docker/Dockerfile.voice-service
     # 不想在本机编译 Rust 时：注释上面两行，启用下面这行预构建镜像
     # image: yumi118/neteasetsbot-voice-service:latest
     env_file:
@@ -47,7 +47,7 @@ services:
   backend:
     build:
       context: .
-      dockerfile: Dockerfile.backend
+      dockerfile: docker/Dockerfile.backend
     # image: yumi118/neteasetsbot-backend:latest
     env_file:
       - tsbot.env
@@ -92,7 +92,7 @@ services:
   web:
     build:
       context: .
-      dockerfile: Dockerfile.web
+      dockerfile: docker/Dockerfile.web
     # image: yumi118/neteasetsbot-web:latest
     depends_on:
       backend:

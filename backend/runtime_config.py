@@ -15,7 +15,13 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .music_quality import NETEASE_QUALITIES
 from .queue_quality import QQMUSIC_QUALITIES
-from .crypto import decrypt_text, encrypt_text
+from .crypto import (
+    decrypt_text,
+    encrypt_text,
+    get_cookie_key_file,
+    get_cookie_key_source,
+    is_placeholder_cookie_key,
+)
 from .models import AppSetting
 from .logger import reconfigure_logger
 from .managed_assets import asset_path, assets_payload, ASSET_BY_KEY, voice_avatar_config_path
@@ -47,7 +53,10 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("web.log_level", "web", "Web 日志等级", type="select", env="VITE_LOG_LEVEL", default="INFO", options=("DEBUG", "INFO", "WARN", "ERROR"), backend_attr="web_log_level"),
     SettingDefinition("backend.netease_enabled", "music_netease", "启用网易云音乐音源", type="boolean", env="TSBOT_NETEASE_ENABLED", default=True, backend_attr="netease_enabled", help="关闭后搜索页隐藏网易云标签页，且拦截网易云点歌、歌单导入与相关聊天指令。"),
     SettingDefinition("backend.netease_api_base", "music_netease", "网易云 API 地址", type="url", env="TSBOT_NETEASE_API_BASE", default="http://127.0.0.1:3000/", backend_attr="netease_api_base"),
-    SettingDefinition("backend.netease_default_quality", "music_netease", "默认请求音质", type="select", env="TSBOT_NETEASE_DEFAULT_QUALITY", default="auto", options=NETEASE_QUALITIES, backend_attr="netease_default_quality", help="auto 为自动最高，不是跟随服务器。账号权限与平台风控可能限制实际播放音质；自动最高保留原有标准音质回退。只影响新点播。"),
+    SettingDefinition("backend.netease_default_quality", "music_netease", "默认请求音质", type="select", env="TSBOT_NETEASE_DEFAULT_QUALITY", default="auto", options=NETEASE_QUALITIES, backend_attr="netease_default_quality", help="auto 为自动最高，不是跟随服务器。支持标准至超清母带 / 臻音全景声（vivid）；账号权限与平台风控可能限制实际播放音质，自动最高保留标准音质回退。只影响新点播。"),
+    SettingDefinition("backend.netease_random_cn_ip", "music_netease", "海外防风控：随机国内 IP（randomCNIP）", type="boolean", env="TSBOT_NETEASE_RANDOM_CN_IP", default=False, backend_attr="netease_random_cn_ip", help="开启后向网易云 API 请求附加 randomCNIP=true（需 MFC-Creations/NeteaseCloudMusicApi），可显著降低海外服务器触发 -460/-462 风控的概率。"),
+    SettingDefinition("backend.netease_unblock_enabled", "music_netease", "灰歌与 30 秒 VIP 试听自动解灰", type="boolean", env="TSBOT_NETEASE_UNBLOCK_ENABLED", default=False, backend_attr="netease_unblock_enabled", help="开启后，遇到无版权灰歌或仅返回 30 秒 VIP 试听片段时，自动调用网易云 API 的 /song/url/match 匹配完整播放链接（需 MFC-Creations/NeteaseCloudMusicApi）。"),
+    SettingDefinition("backend.netease_unblock_sources", "music_netease", "解灰音源优先级（可选）", env="TSBOT_NETEASE_UNBLOCK_SOURCES", default="", backend_attr="netease_unblock_sources", help="逗号分隔的第三方匹配音源，例如 pyncmd,kuwo,kugou,qq,migu；留空则使用网易云 API 服务端默认顺序。"),
     SettingDefinition("backend.qqmusic_enabled", "music_qqmusic", "启用 QQ 音乐音源", type="boolean", env="TSBOT_QQMUSIC_ENABLED", default=True, backend_attr="qqmusic_enabled", help="关闭后搜索页隐藏 QQ 音乐标签页，并禁用 QQ 音乐点播与歌单导入。"),
     SettingDefinition("backend.qqmusic_default_quality", "music_qqmusic", "默认请求音质", type="select", env="TSBOT_QQMUSIC_DEFAULT_QUALITY", default="320", options=QQMUSIC_QUALITIES, backend_attr="qqmusic_default_quality", help="当前适配器支持 M4A、MP3 128 和 MP3 320。请求音质不保证实际格式或完整歌曲，会员权限、资源与试听限制仍适用。只影响新点播。"),
     SettingDefinition("backend.qqmusic_auto_renew_enabled", "music_qqmusic", "QQ 音乐自动续期", type="boolean", env="TSBOT_QQMUSIC_AUTO_RENEW_ENABLED", default=True, backend_attr="qqmusic_auto_renew_enabled", help="扫码登录获得续期凭据后，每 24 小时或在到期前自动续期；手动粘贴 Cookie 模式不会自动续期。"),
@@ -101,6 +110,10 @@ DEFINITIONS: tuple[SettingDefinition, ...] = (
     SettingDefinition("backend.chat_announce_enabled", "voice_behavior", "启用频道自动文字播报", type="boolean", env="TSBOT_CHAT_ANNOUNCE_ENABLED", default=True, backend_attr="chat_announce_enabled", help="控制切歌通知与不可播放跳过等自动频道文字播报；关闭后静默播歌，但不影响手动发聊天指令的回复。"),
     SettingDefinition("backend.saved_queues_enabled", "queue_behavior", "启用保存/加载队列清单", type="boolean", env="TSBOT_SAVED_QUEUES_ENABLED", default=False, backend_attr="saved_queues_enabled", help="开启后可在队列页和聊天命令（!save / !load / !queues）保存、替换或追加已存队列清单。"),
     SettingDefinition("backend.auto_resume_queue_on_startup", "queue_behavior", "重启后自动恢复队列播放", type="boolean", env="TSBOT_AUTO_RESUME_QUEUE_ON_STARTUP", default=False, backend_attr="auto_resume_queue_on_startup", help="开启后，服务重启且队列非空时自动从队首恢复播放（不记忆上次曲目内部进度）。"),
+    SettingDefinition("backend.radio_enabled", "radio", "启用永不断歌电台模式", type="boolean", env="TSBOT_RADIO_ENABLED", default=False, backend_attr="radio_enabled", help="默认关闭。开启后，当队列自然放空时自动接管续播（按所选电台来源挑选下一首；不会打断手动停止或睡眠定时）。"),
+    SettingDefinition("backend.radio_mode", "radio", "电台续播来源", type="select", env="TSBOT_RADIO_MODE", default="similar_song", options=("similar_song", "personal_fm", "playlist"), backend_attr="radio_mode", help="similar_song：基于上一首曲目按网易云相似歌曲无限延伸；personal_fm：使用网易云私人 FM（需登录网易云账号）；playlist：从指定兜底歌单随机抽取。"),
+    SettingDefinition("backend.radio_fallback_playlist", "radio", "兜底歌单 ID 或链接", env="TSBOT_RADIO_FALLBACK_PLAYLIST", default="", backend_attr="radio_fallback_playlist", help="支持网易云歌单纯数字 ID 或完整链接（如 3778678 或 https://music.163.com/#/playlist?id=3778678）。playlist 模式作为主来源，其他模式无结果时自动回退到此歌单。"),
+    SettingDefinition("backend.radio_avoid_repeat_count", "radio", "电台近期去重窗口（首）", type="integer", env="TSBOT_RADIO_AVOID_REPEAT_COUNT", default=30, minimum=0, maximum=200, backend_attr="radio_avoid_repeat_count", strict_integer=True, help="电台选歌时尽量避开最近播放过的 N 首曲目（0 表示不去重，默认 30）。"),
     SettingDefinition("backend.upload_media_enabled", "queue_behavior", "启用网页拖拽上传本地音视频临时播歌", type="boolean", env="TSBOT_UPLOAD_MEDIA_ENABLED", default=False, backend_attr="upload_media_enabled", help="开启后可在搜索页拖拽上传本地音频/视频（视频自动抽取音轨），播放结束或清空队列后自动清理临时文件。"),
     SettingDefinition("backend.upload_media_max_mb", "queue_behavior", "单次上传文件大小上限（MiB）", type="integer", env="TSBOT_UPLOAD_MEDIA_MAX_MB", default=200, minimum=5, maximum=2048, backend_attr="upload_media_max_mb", strict_integer=True, help="限制单个上传音视频文件的最大体积（5-2048 MiB）。"),
     SettingDefinition("backend.playback_recovery_enabled", "recovery", "自动恢复播放", type="boolean", env="TSBOT_PLAYBACK_RECOVERY_ENABLED", default=True, backend_attr="playback_recovery_enabled", help="对音乐源临时故障安排重试。关闭并应用后会取消等待中的恢复任务，不中断正常播放。"),
@@ -487,7 +500,9 @@ def settings_payload(session: Session) -> dict[str, Any]:
             "backend_host": settings.host,
             "backend_port": settings.port,
             "database": os.getenv("DATABASE_URL") or os.getenv("TSBOT_DATABASE_URL") or "sqlite:///./tsbot.db",
-            "cookie_key_configured": bool(settings.cookie_key and settings.cookie_key != "dev-cookie-key"),
+            "cookie_key_configured": not is_placeholder_cookie_key(settings.cookie_key),
+            "cookie_key_source": get_cookie_key_source(),
+            "cookie_key_file": get_cookie_key_file(),
             "voice_config_file": settings.voice_config_file,
             "initial_password_file": settings.initial_password_file,
             "web_host": os.getenv("TSBOT_WEB_HOST", "127.0.0.1"),

@@ -27,8 +27,11 @@ class Settings(BaseSettings):
     voice_grpc_addr: str = "127.0.0.1:50051"
     
     cookie_key: str = "dev-cookie-key"
-    netease_api_base: str = "http://47.113.188.213:3000/"
+    netease_api_base: str = "http://127.0.0.1:3000/"
     netease_default_quality: str = "auto"
+    netease_random_cn_ip: bool = False
+    netease_unblock_enabled: bool = False
+    netease_unblock_sources: str = ""
     qqmusic_default_quality: str = "320"
     
     # 日志配置
@@ -89,6 +92,10 @@ class Settings(BaseSettings):
     playback_failed_tracks_before_cooldown: int = 3
     saved_queues_enabled: bool = False
     auto_resume_queue_on_startup: bool = False
+    radio_enabled: bool = False
+    radio_mode: str = "similar_song"
+    radio_fallback_playlist: str = ""
+    radio_avoid_repeat_count: int = 30
     upload_media_enabled: bool = False
     upload_media_max_mb: int = 200
     qqmusic_auto_renew_enabled: bool = True

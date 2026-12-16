@@ -16,7 +16,7 @@ def instance_service(server: Server, role: str, *, build: bool) -> dict:
     image_role = "voice-service" if role == "voice" else role
     return {
         "image": f"tsbot-multi-{image_role}:local",
-        **({"build": {"context": ".", "dockerfile": f"Dockerfile.{image_role}"}} if build else {}),
+        **({"build": {"context": ".", "dockerfile": f"docker/Dockerfile.{image_role}"}} if build else {}),
         "pull_policy": "never",
         "env_file": [f"./instances/{server.id}/tsbot.env"],
         "networks": [f"server-{server.id}"],
@@ -105,7 +105,7 @@ def render_compose(deployment: Deployment) -> dict:
     }
     web = {
         "image": "tsbot-multi-web:local",
-        "build": {"context": ".", "dockerfile": "Dockerfile.web"},
+        "build": {"context": ".", "dockerfile": "docker/Dockerfile.web"},
         "ports": [f"127.0.0.1:{deployment.web_port}:{WEB_PORT}"],
         "depends_on": [f"backend-{server.id}" for server in deployment.servers],
         # Dynamic DNS lets the shared gateway start even when an instance is down.

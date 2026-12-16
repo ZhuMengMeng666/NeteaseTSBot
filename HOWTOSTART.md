@@ -1,6 +1,27 @@
 # TSBot 部署和运行指南
 
-TSBot 是一个基于 TeamSpeak 的音乐机器人，包含 Python 后端、Vue 前端和 Rust 语音服务。
+TSBot 是一个基于 TeamSpeak（与可选 Discord）的多音源音乐机器人，包含 Python 后端、Vue 前端和 Rust/Discord 语音服务。  
+在线双语文档站：[https://yichen11818.github.io/NeteaseTSBot/](https://yichen11818.github.io/NeteaseTSBot/) · 在线交互式 Demo：[https://yichen11818.github.io/NeteaseTSBot/demo/](https://yichen11818.github.io/NeteaseTSBot/demo/)。
+
+## 一键部署与升级脚本（推荐新手）
+
+配置核验日期：2026-12-14（核验范围为仓库脚本、Compose 校验与后端单元测试；不含真实远程服务器部署核验）。
+
+- **Linux / macOS 一键安装**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.sh | bash
+  ```
+- **Windows 免 Docker 绿色一键包**（解压双击 `启动TSBot.bat` 即用，内置嵌入式 Python、`voice-service.exe`、`ffmpeg.exe` 与单端口 Web 控制台）：前往 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases/latest) 下载 `tsbot-v*-windows-x64-full.zip`（含内置网易云 API）或 `tsbot-v*-windows-x64-portable.zip`（标准轻量版），详见 [Windows 绿色一键包指南](https://yichen11818.github.io/NeteaseTSBot/guide/windows-portable)。
+- **Windows PowerShell 一键安装**（需已启动 Docker Desktop）：
+  ```powershell
+  irm https://raw.githubusercontent.com/yichen11818/NeteaseTSBot/main/scripts/install.ps1 | iex
+  ```
+- **安全一键升级**（在部署目录执行，自动备份 `data/tsbot.db` 并保留 `tsbot.env` 与密钥）：
+  ```bash
+  ./scripts/update.sh
+  ```
+- **独立网易云 API 一键启动**：详见 [deploy/ncm-api/README.md](deploy/ncm-api/README.md)（上游活跃仓库：[MFC-Creations/NeteaseCloudMusicApi](https://github.com/MFC-Creations/NeteaseCloudMusicApi)，默认双架构镜像 `moefurina/neteasecloudmusicapi:latest`，以及原版备用 `Binaryify/NeteaseCloudMusicApi` 镜像 `binaryify/netease_cloud_music_api:latest`）。
+- **自动持久化加密密钥**：新部署若未设置 `TSBOT_COOKIE_KEY` 或仍保留占位符，后端首次启动会自动生成 256-bit 随机密钥并持久化写入 `./data/.cookie_key`（权限 `0600`）；已有旧部署升级时会优先检测并兼容原密文，请始终保留原密钥与 `data/`。
 
 ## 系统要求
 
@@ -78,37 +99,37 @@ make voice-build    # 构建语音服务
 #### 方法一：前台启动（生产方式）
 ```bash
 # 启动语音服务
-./run-voicemake.sh
+./scripts/local/run-voicemake.sh
 
 # 启动后端（新终端）
-./run-backend.sh
+./scripts/local/run-backend.sh
 
 # 启动前端生产预览（新终端）
-./run-web.sh
+./scripts/local/run-web.sh
 ```
 
-以上脚本会自动读取项目根目录下的 `tsbot.env`。其中 `run-web.sh` 会先构建前端产物，再以 preview 方式监听 `TSBOT_WEB_PORT`（默认 `8080`）。
+以上脚本会自动读取项目根目录下的 `tsbot.env`。其中 `scripts/local/run-web.sh` 会先构建前端产物，再以 preview 方式监听 `TSBOT_WEB_PORT`（默认 `8080`）。
 
 #### 方法二（远程推荐）：使用 nohup 一键启动/停止（不依赖 screen/yum）
 ```bash
-# 第一次使用需要赋予执行权限
-chmod +x ./nohup-start.sh ./nohup-stop.sh ./nohup-status.sh
+# 第一次使用需要赋予执行权限（也可直接使用 make start / make status / make stop）
+chmod +x ./scripts/local/*.sh
 
 # 停止（按端口兜底清理，避免重复进程）
-./nohup-stop.sh
+./scripts/local/nohup-stop.sh
 
 # 启动（会分别启动 voice/backend/web，并写日志到 logs/）
-./nohup-start.sh
+./scripts/local/nohup-start.sh
 
 # 查看状态（端口 + 日志路径）
-./nohup-status.sh
+./scripts/local/nohup-status.sh
 ```
 
 #### 方法三：本地开发启动
 开 3 个终端分别运行：
 
 ```bash
-./run-voicemake.sh
+./scripts/local/run-voicemake.sh
 ```
 
 ```bash
@@ -146,14 +167,14 @@ npm.cmd --prefix web install
 分别打开两个 PowerShell 窗口执行：
 
 ```powershell
-.\run-backend.ps1
+.\scripts\local\run-backend.ps1
 ```
 
 ```powershell
-.\run-web.ps1
+.\scripts\local\run-web.ps1
 ```
 
-这两个脚本会自动读取项目根目录下的 `tsbot.env`。其中 `run-web.ps1` 会先构建前端产物，再以 preview 方式在 `TSBOT_WEB_PORT`（默认 `8080`）启动。
+这两个脚本会自动读取项目根目录下的 `tsbot.env`。其中 `scripts\local\run-web.ps1` 会先构建前端产物，再以 preview 方式在 `TSBOT_WEB_PORT`（默认 `8080`）启动。
 
 #### 5. 本地开发启动
 分别打开两个 PowerShell 窗口执行：
@@ -170,10 +191,10 @@ npm.cmd --prefix web run dev
 打开第三个 PowerShell 窗口执行：
 
 ```powershell
-.\run-voicemake.ps1
+.\scripts\local\run-voicemake.ps1
 ```
 
-`run-voicemake.ps1` 在 Windows 上默认使用 `MinGW-w64` 工具链构建 Rust 语音服务，额外需要：
+`scripts\local\run-voicemake.ps1` 在 Windows 上默认使用 `MinGW-w64` 工具链构建 Rust 语音服务，额外需要：
 
 - `Rust` / `cargo`
 - `CMake`
@@ -198,10 +219,13 @@ npm.cmd --prefix web run dev
 - `docker-compose.yml`
 - `docker-compose.prebuilt.yml`
 - `docker-compose.discord.yml`（可选 Discord 语音驱动覆盖文件）
-- `Dockerfile.backend`
-- `Dockerfile.voice-service`
-- `Dockerfile.discord-voice`（可选 Discord gRPC 语音服务，内置 `discord.py >= 2.7` + `davey` DAVE E2EE 支持）
-- `Dockerfile.web`
+- `docker-compose.aio.yml` 与 `docker/Dockerfile.aio`（All-in-One 单容器双架构镜像 `yumi118/neteasetsbot-aio:latest`，仅暴露 `8080`，支持 `-e TSBOT_ENABLE_NCM_API=true` 一键启停内置网易云 API 与 `-e TSBOT_VOICE_DRIVER=discord`）
+- `deploy/ncm-api/docker-compose.yml`（独立网易云音乐 API 一键启动，默认 `moefurina/neteasecloudmusicapi:latest`，已清空代理环境变量）
+- `deploy/compose/`（离线便携 `docker-compose.portable.yml` 与本机回环 gRPC 调试覆盖 `docker-compose.voice-debug.yml`）
+- `docker/Dockerfile.backend`
+- `docker/Dockerfile.voice-service`
+- `docker/Dockerfile.discord-voice`（可选 Discord gRPC 语音服务，内置 `discord.py >= 2.7` + `davey` DAVE E2EE 支持）
+- `docker/Dockerfile.web`
 - `deploy/appstores/`（1Panel / CasaOS / Unraid / 飞牛 fnOS 等通用 NAS Compose 包）
 
 ### 1. 准备配置
@@ -242,10 +266,10 @@ docker compose down
 本地开发需要从宿主机调试容器内 gRPC 时，可显式加入调试配置（仅绑定 `127.0.0.1`）：
 
 ```bash
-docker compose -f docker-compose.prebuilt.yml -f docker-compose.voice-debug.yml up -d
+docker compose -f docker-compose.prebuilt.yml -f deploy/compose/docker-compose.voice-debug.yml up -d
 ```
 
-源码构建使用 `docker-compose.yml` 替换上面的首个文件；离线镜像使用 `docker-compose.portable.yml`。结束调试后不带调试文件重新执行 `up -d`。跨主机部署不属于默认拓扑；不要直接把未认证的 gRPC 发布到公网。
+源码构建使用 `docker-compose.yml` 替换上面的首个文件；离线镜像使用 `deploy/compose/docker-compose.portable.yml`。结束调试后不带调试文件重新执行 `up -d`。跨主机部署不属于默认拓扑；不要直接把未认证的 gRPC 发布到公网。
 
 ### 5. 使用预构建镜像（Docker Hub / GHCR）
 
@@ -255,8 +279,9 @@ docker compose -f docker-compose.prebuilt.yml -f docker-compose.voice-debug.yml 
 # Docker Hub（默认 latest；内置 restart: unless-stopped 与 json-file 日志轮转）
 docker compose -f docker-compose.prebuilt.yml up -d
 
-# 可选：同时启动内网网易云 API 容器（binaryify/netease_cloud_music_api:latest）
-# 启动后在 Web 系统配置中将网易云 API 地址设为 http://ncm-api:3000/
+# 可选：同时启动内网网易云 API 容器（默认 moefurina/neteasecloudmusicapi:latest，来自 MFC-Creations/NeteaseCloudMusicApi）
+# 若 Web 端网易云 API 地址保持默认，后端启动后会自动探测并对接到 http://ncm-api:3000/；
+# 也可通过 TSBOT_NCM_API_IMAGE=binaryify/netease_cloud_music_api:latest 切换原版镜像
 docker compose -f docker-compose.prebuilt.yml --profile netease up -d
 
 # 固定版本，例如 v1.4.1
@@ -270,7 +295,7 @@ docker compose -f docker-compose.prebuilt.yml up -d
 
 补充说明：
 
-- `docker-compose.prebuilt.yml` 默认仅拉起 `voice-service`、`backend`、`web` 三个服务（与原先一致），`ncm-api` 属于 `--profile netease` 可选服务，不向宿主机暴露 `3000` 端口；可用 `TSBOT_NCM_API_IMAGE` 覆盖镜像地址。
+- `docker-compose.prebuilt.yml` 默认仅拉起 `voice-service`、`backend`、`web` 三个服务（与原先一致），`ncm-api` 属于 `--profile netease` 可选服务，不向宿主机暴露 `3000` 端口；可用 `TSBOT_NCM_API_IMAGE` 覆盖镜像地址。海外 VPS 可在 Web「系统配置 → 网易云音乐」或 `tsbot.env` 中开启 `TSBOT_NETEASE_RANDOM_CN_IP=true`（随机国内 IP 防风控）与 `TSBOT_NETEASE_UNBLOCK_ENABLED=true`（灰歌/30 秒 VIP 试听自动解灰）。
 - 预构建镜像工作流同时支持 `linux/amd64` 与 `linux/arm64`（自 `v1.3.0` 与 `latest` 起提供双架构 manifest；历史 `v1.2.0` 及更早 tag 仅为 `linux/amd64`）。
 - GitHub **Packages** 页面显示的是 GHCR 包；如果只推 Docker Hub，这里会是空的。
 - 现在看到 `backend` / `web` / `voice-service` / `discord-voice` 四个镜像仓库是正常的（其中 `discord-voice` 仅在使用 Discord 语音驱动时拉取）。
@@ -387,7 +412,7 @@ TSBOT_COOKIE_KEY=change_me_to_a_random_string
 TSBOT_VOICE_CONFIG_FILE=./logs/voice-service.json
 TSBOT_INITIAL_PASSWORD_FILE=./logs/initial-admin-password.txt
 
-# 前端生产服务配置（run-web.sh / nohup-start.sh 使用）
+# 前端生产服务配置（scripts/local/run-web.sh / scripts/local/nohup-start.sh 使用）
 TSBOT_WEB_HOST=127.0.0.1
 TSBOT_WEB_PORT=8080
 # TSBOT_WEB_API_PROXY_TARGET=http://127.0.0.1:8009
@@ -507,11 +532,11 @@ python backend/grpc_codegen.py
 ### 使用 systemd 服务
 当前仓库**未内置** `systemd` service 模板。若你需要以 systemd 托管，请自行创建 service，并分别调用：
 
-- `run-voicemake.sh`
-- `run-backend.sh`
-- `run-web.sh`
+- `scripts/local/run-voicemake.sh`
+- `scripts/local/run-backend.sh`
+- `scripts/local/run-web.sh`
 
-如果只是单机或轻量部署，优先使用上面的 `nohup-start.sh` / `nohup-stop.sh` / `nohup-status.sh`。
+如果只是单机或轻量部署，优先使用上面的 `scripts/local/nohup-start.sh` / `scripts/local/nohup-stop.sh` / `scripts/local/nohup-status.sh`（或 `make start` / `make stop` / `make status`）。
 
 ### 使用 Nginx 反向代理
 ```nginx

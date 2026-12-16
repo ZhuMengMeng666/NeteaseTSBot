@@ -22,7 +22,7 @@ from urllib.parse import urlparse, urlsplit
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -38,7 +38,16 @@ from .bilibili_collections import (
     parse_collection_url,
     season_ref_from_view,
 )
-from .diagnostics import run_diagnostics
+from .backup import (
+    BackupError,
+    MAX_BACKUP_ARCHIVE_BYTES,
+    create_single_backup_bytes,
+    inspect_backup_bytes,
+    restore_single_backup_bytes,
+)
+from .diagnostics import build_sanitized_diagnostics_report, run_diagnostics
+from .radio import RadioController
+from .version import APP_VERSION, check_latest_release, ensure_test_tone_wav
 from .bilibili_auth import (
     close_all_bilibili_qr_sessions,
     cookie_string_to_dict,
@@ -54,6 +63,13 @@ from .playwright_setup import (
     status_payload as playwright_status_payload,
 )
 from .bilibili_wbi import get_wbi_keys, remember_wbi_keys, sign_params
+from .bootstrap import (
+    DEFAULT_NETEASE_API_BASES,
+    _can_resolve_host,
+    ensure_persisted_cookie_key,
+    probe_docker_ncm_api,
+    should_attempt_ncm_auto_wire,
+)
 from .crypto import decrypt_text, encrypt_text
 from .db import create_db_and_tables, get_database_url, get_session, get_sqlite_db_path, new_session
 from .models import AdminCredential, AppSetting, HistoryItem, QueueItem, SavedQueue, Secret, beijing_now
@@ -74,6 +90,7 @@ from .auth import (
 )
 from .runtime_config import (
     DEFINITION_BY_KEY,
+    apply_backend_settings,
     get_value as get_runtime_setting_value,
     initialize_runtime_settings,
     settings_payload,
@@ -84,6 +101,7 @@ from .runtime_config import (
 from .managed_assets import ASSET_BY_KEY, asset_path, asset_payload, delete_asset, detect_image_type, save_asset, MAX_IMAGE_BYTES
 from .netease import NeteaseClient
 from .netease_likes import fetch_likes
+from .netease_lyrics import parse_netease_lyric_payload
 from .netease_errors import LEGACY_AUTO_BITRATE, is_risk_response, risk_response_or_raise
 from .netease_cookie import extract_netease_auth_cookie, has_netease_auth_cookie
 from .qqmusic import QQMusicClient
@@ -180,6 +198,8 @@ app.add_middleware(
 )
 
 netease = NeteaseClient()
+radio_controller = RadioController()
+_radio_autoplay_lock = asyncio.Lock()
 qqmusic = QQMusicClient()
 voice = VoiceClient()
 jellyfin = JellyfinClient()
@@ -202,10 +222,18 @@ _ts_search_results: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 def _persist_qq_managed_session_state(state: dict[str, Any]) -> None:
     session = new_session()
     try:
-        _set_secret(session, "qqmusic_managed_session", json.dumps(state, ensure_ascii=False))
         cookie = str(state.get("cookie") or "").strip()
+        credential = state.get("credential")
+        if cookie or credential:
+            _set_secret(session, "qqmusic_managed_session", json.dumps(state, ensure_ascii=False))
+        else:
+            _delete_secret(session, "qqmusic_managed_session")
         if cookie:
             _set_secret(session, "qqmusic_cookie", cookie)
+        else:
+            # Clearing/expiring the managed session must not leave the previous
+            # cookie secret behind, or the next startup would silently revive it.
+            _delete_secret(session, "qqmusic_cookie")
     finally:
         session.close()
 
@@ -237,6 +265,7 @@ def _sync_provider_runtime_configs() -> None:
     )
     kugou.set_quality(str(settings.kugou_default_quality or "320"))
     qq_managed_session.set_auto_renew_enabled(bool(settings.qqmusic_auto_renew_enabled))
+    netease.set_random_cn_ip(bool(settings.netease_random_cn_ip))
 
 
 def _load_persisted_provider_sessions() -> None:
@@ -253,7 +282,9 @@ def _load_persisted_provider_sessions() -> None:
             except (TypeError, ValueError, json.JSONDecodeError):
                 parsed_managed = None
         qq_managed_session.load_state(parsed_managed, fallback_cookie=fallback_qq)
-        active_qq_cookie = qq_managed_session.export_state().get("cookie") or fallback_qq
+        # When a managed record exists it is authoritative, even when its cookie is
+        # empty (cleared/expired); only legacy installs without a record fall back.
+        active_qq_cookie = qq_managed_session.export_state().get("cookie") or ""
         if active_qq_cookie:
             qqmusic.set_cookie(str(active_qq_cookie))
 
@@ -423,6 +454,7 @@ _NETEASE_QUALITY_LEVELS = (
     "sky",
     "dolby",
     "jymaster",
+    "vivid",
 )
 _NETEASE_QUEUE_META_PREFIX = "__netease_level__:"
 
@@ -873,16 +905,63 @@ def _schedule_restore_static_avatar() -> None:
         pass
 
 
+_ncm_autowire_task: asyncio.Task[None] | None = None
+
+
+async def _auto_wire_ncm_api_worker() -> None:
+    """Auto-wire ``http://ncm-api:3000/`` when Compose ``--profile netease`` is active."""
+    delays = (0.0, 1.5, 1.5, 2.0, 2.0, 3.0, 3.0, 3.0)
+    for idx, delay in enumerate(delays):
+        if delay > 0:
+            try:
+                await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                return
+        if not should_attempt_ncm_auto_wire():
+            return
+        if not await asyncio.to_thread(_can_resolve_host, "ncm-api", 3000):
+            # No `ncm-api` container on this network; stop immediately.
+            return
+        detected = await probe_docker_ncm_api(timeout=2.0)
+        if not detected:
+            continue
+        session = new_session()
+        try:
+            row = session.get(AppSetting, "backend.netease_api_base")
+            if row is not None:
+                try:
+                    current_val = str(json.loads(row.value) or "").strip().rstrip("/")
+                except Exception:
+                    current_val = ""
+                if current_val not in DEFAULT_NETEASE_API_BASES:
+                    return
+                row.value = json.dumps(detected, ensure_ascii=False)
+            else:
+                session.add(AppSetting(key="backend.netease_api_base", value=json.dumps(detected, ensure_ascii=False)))
+            session.commit()
+        except Exception as exc:
+            logger.debug("ncm-api auto-wire DB persist skipped: %s", exc)
+            return
+        finally:
+            session.close()
+        settings.netease_api_base = detected
+        netease._base = detected.rstrip("/")
+        logger.info("Auto-wired bundled NetEase Cloud Music API at %s", detected)
+        return
+
+
 @app.on_event("startup")
 async def _startup() -> None:
     global _levels_task
     global _chat_task
     global _main_loop
+    global _ncm_autowire_task
     create_db_and_tables()
     _load_bilibili_playwright_fallback_flag()
 
     bootstrap_session = new_session()
     try:
+        ensure_persisted_cookie_key(bootstrap_session)
         initialize_admin(bootstrap_session)
         initialize_runtime_settings(bootstrap_session)
     finally:
@@ -895,6 +974,9 @@ async def _startup() -> None:
     _load_persisted_provider_sessions()
 
     _main_loop = asyncio.get_running_loop()
+    if should_attempt_ncm_auto_wire() and get_sqlite_db_path() != ":memory:":
+        if _ncm_autowire_task is None or _ncm_autowire_task.done():
+            _ncm_autowire_task = asyncio.create_task(_auto_wire_ncm_api_worker())
     qq_managed_session.start()
     session = new_session()
     try:
@@ -919,9 +1001,12 @@ async def _startup() -> None:
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
-    global _levels_task, _startup_resume_task, _dynamic_avatar_task
+    global _levels_task, _startup_resume_task, _dynamic_avatar_task, _ncm_autowire_task
     qq_managed_session.stop()
     _cancel_sleep_timer(broadcast=False)
+    if _ncm_autowire_task is not None:
+        _ncm_autowire_task.cancel()
+        _ncm_autowire_task = None
     if _dynamic_avatar_task is not None:
         _dynamic_avatar_task.cancel()
         _dynamic_avatar_task = None
@@ -1591,6 +1676,8 @@ async def _start_resolved_queue_item(
         duration=item.duration, cover_url=item.cover_url, source_url=history_source_url, requested_by=requested_by,
     ))
     session.commit()
+    radio_controller.record_played(str(item.track_id or ""), str(item.title or ""), str(item.artist or ""))
+    radio_controller.reset_failures()
 
 
 async def _delete_queue_item(item_id: int) -> int | None:
@@ -1916,6 +2003,7 @@ def _normalize_netease_quality_level(value: object, *, default: str = "auto", st
         "dolby": "dolby",
         "jymaster": "jymaster",
         "master": "jymaster",
+        "vivid": "vivid",
     }
     normalized = aliases.get(raw)
     if normalized is not None:
@@ -3660,6 +3748,11 @@ async def voice_status() -> dict:
         "voice_config_revision": st.config_revision,
         "teamspeak_connected": getattr(st, "teamspeak_connected", None),
         "sleep_timer": _sleep_timer_payload(),
+        "radio": radio_controller.status_payload(
+            enabled=bool(settings.radio_enabled),
+            mode=str(settings.radio_mode or "similar_song"),
+            fallback_playlist=str(settings.radio_fallback_playlist or ""),
+        ),
     }
 
 
@@ -4004,9 +4097,19 @@ class SeekRequest(BaseModel):
     time: float
 
 
+class LyricWord(BaseModel):
+    start: float
+    duration: float
+    text: str
+
+
 class LyricLine(BaseModel):
     time: float
     text: str
+    end_time: float | None = None
+    trans: str | None = None
+    romaji: str | None = None
+    words: list[LyricWord] | None = None
 
 
 class LyricsResponse(BaseModel):
@@ -4096,6 +4199,46 @@ async def voice_repeat(req: RepeatRequest) -> dict:
     return {"ok": True, "mode": _repeat_mode}
 
 
+def _mirror_netease_song_fields(song: dict) -> dict:
+    """Ensure NetEase song dicts carry both /cloudsearch (ar/al/dt) and legacy (artists/album/duration) keys."""
+    if not isinstance(song, dict):
+        return song
+    ar = song.get("ar") or song.get("artists")
+    if isinstance(ar, list) and ar:
+        if not song.get("ar"):
+            song["ar"] = ar
+        if not song.get("artists"):
+            song["artists"] = ar
+
+    al = song.get("al")
+    album = song.get("album")
+    if isinstance(al, dict) and not isinstance(album, dict):
+        song["album"] = dict(al)
+    elif isinstance(album, dict) and not isinstance(al, dict):
+        song["al"] = dict(album)
+    elif isinstance(al, dict) and isinstance(album, dict):
+        pic = al.get("picUrl") or al.get("pic_url") or album.get("picUrl") or album.get("pic_url")
+        name = al.get("name") or album.get("name")
+        if pic:
+            if not al.get("picUrl"):
+                al["picUrl"] = pic
+            if not album.get("picUrl"):
+                album["picUrl"] = pic
+        if name:
+            if not al.get("name"):
+                al["name"] = name
+            if not album.get("name"):
+                album["name"] = name
+
+    dt = song.get("dt") or song.get("duration")
+    if dt is not None:
+        if not song.get("dt"):
+            song["dt"] = dt
+        if not song.get("duration"):
+            song["duration"] = dt
+    return song
+
+
 @app.get("/search", response_model=SearchResponse)
 async def search(keywords: str, limit: int = 20, offset: int = 0) -> SearchResponse:
     _require_source_enabled(settings.netease_enabled, "网易云音乐")
@@ -4103,10 +4246,22 @@ async def search(keywords: str, limit: int = 20, offset: int = 0) -> SearchRespo
     try:
         songs = (((data or {}).get("result") or {}).get("songs") or [])
         if isinstance(songs, list) and songs:
-            ids = [str((s or {}).get("id") or "").strip() for s in songs if isinstance(s, dict)]
-            ids = [i for i in ids if i]
-            if ids:
-                detail = await netease.song_detail(song_id=",".join(ids))
+            missing_ids: list[str] = []
+            for s in songs:
+                if not isinstance(s, dict):
+                    continue
+                _mirror_netease_song_fields(s)
+                sid = str(s.get("id") or "").strip()
+                if not sid:
+                    continue
+                al = s.get("al") if isinstance(s.get("al"), dict) else {}
+                has_pic = bool(al.get("picUrl") or al.get("pic_url"))
+                has_ar = bool(s.get("ar"))
+                if not has_pic or not has_ar:
+                    missing_ids.append(sid)
+
+            if missing_ids:
+                detail = await netease.song_detail(song_id=",".join(missing_ids))
                 dsongs = (detail or {}).get("songs") or []
                 by_id: dict[str, dict] = {}
                 if isinstance(dsongs, list):
@@ -4149,14 +4304,13 @@ async def search(keywords: str, limit: int = 20, offset: int = 0) -> SearchRespo
                                     al2["name"] = name
                             else:
                                 s["al"] = {"picUrl": pic, "name": name or ""}
-                        else:
-                            if name:
-                                album = s.get("album")
-                                if isinstance(album, dict) and not album.get("name"):
-                                    album["name"] = name
-                                al2 = s.get("al")
-                                if isinstance(al2, dict) and not al2.get("name"):
-                                    al2["name"] = name
+                        elif name:
+                            album = s.get("album")
+                            if isinstance(album, dict) and not album.get("name"):
+                                album["name"] = name
+                            al2 = s.get("al")
+                            if isinstance(al2, dict) and not al2.get("name"):
+                                al2["name"] = name
 
                     ar = d.get("ar") or []
                     if isinstance(ar, list) and ar:
@@ -4202,7 +4356,7 @@ def _parse_lrc_to_lines(lrc: str) -> list[LyricLine]:
     return lines
 
 
-@app.get("/lyrics/{queue_item_id}", response_model=LyricsResponse)
+@app.get("/lyrics/{queue_item_id}", response_model=LyricsResponse, response_model_exclude_none=True)
 async def lyrics(queue_item_id: int) -> LyricsResponse:
     session = new_session()
     try:
@@ -4216,7 +4370,7 @@ async def lyrics(queue_item_id: int) -> LyricsResponse:
         session.close()
 
     if track_id.startswith("netease:"):
-        # 网易云音乐歌词
+        # 网易云音乐歌词（优先 /lyric/new 解析逐字 yrc + 翻译 + 罗马音，自动回退普通 LRC）
         song_id = track_id.split(":", 1)[1]
         cookie = None
         try:
@@ -4229,9 +4383,9 @@ async def lyrics(queue_item_id: int) -> LyricsResponse:
         except Exception:
             cookie = None
 
-        data = await netease.lyric(song_id=song_id, cookie=cookie)
-        lrc = (((data or {}).get("lrc") or {}).get("lyric") or "")
-        return LyricsResponse(lyrics=_parse_lrc_to_lines(str(lrc)))
+        data = await netease.lyric_new(song_id=song_id, cookie=cookie)
+        parsed = parse_netease_lyric_payload(data)
+        return LyricsResponse(lyrics=[LyricLine(**row) for row in parsed])
     
     elif track_id.startswith("qqmusic:"):
         # QQ 音乐歌词
@@ -4465,6 +4619,98 @@ async def _request_netease_song_url(*, song_id: str, cookie: str, quality_level:
     )
 
 
+def _is_netease_free_trial_item(item: dict | None) -> bool:
+    if not isinstance(item, dict):
+        return False
+    info = item.get("freeTrialInfo")
+    if not isinstance(info, dict):
+        return False
+    if not info:
+        return False
+    end = info.get("end")
+    start = info.get("start")
+    if isinstance(end, (int, float)) and end > 0:
+        return True
+    if isinstance(start, (int, float)) and start >= 0 and end is not None:
+        return True
+    return len(info) > 0
+
+
+def _extract_unblock_match_url(payload: object) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    if payload.get("code") not in (None, 200):
+        return ""
+    proxy_url = payload.get("proxyUrl")
+    if isinstance(proxy_url, str) and proxy_url.strip().lower().startswith(("http://", "https://")):
+        return proxy_url.strip()
+    raw_data = payload.get("data")
+    if isinstance(raw_data, str) and raw_data.strip().lower().startswith(("http://", "https://")):
+        return raw_data.strip()
+    if isinstance(raw_data, dict):
+        nested = raw_data.get("proxyUrl") or raw_data.get("url")
+        if isinstance(nested, str) and nested.strip().lower().startswith(("http://", "https://")):
+            return nested.strip()
+    return ""
+
+
+async def _try_netease_unblock_url(song_id: str, cookie: str) -> str:
+    if not settings.netease_unblock_enabled:
+        return ""
+    try:
+        matched = await netease.song_url_match(
+            song_id=song_id,
+            sources=settings.netease_unblock_sources,
+            cookie=cookie,
+        )
+    except Exception as exc:
+        logger.warning("网易云解灰请求 (/song/url/match) 失败: song_id=%s err=%s", song_id, type(exc).__name__)
+        return ""
+    url = _extract_unblock_match_url(matched)
+    if url:
+        logger.info("网易云曲目 %s 已通过 /song/url/match 匹配到完整音频链接", song_id)
+    return url
+
+
+async def _resolve_netease_url_with_fallback(
+    *,
+    song_id: str,
+    cookie: str,
+    data: dict,
+) -> tuple[str, bool, bool, dict]:
+    """Resolve playable NetEase URL, applying optional /song/url/match unblock and 128k trial fallback.
+
+    Returns (url, is_trial, is_unblocked, effective_data).
+    """
+    item: dict | None = None
+    try:
+        item = _extract_netease_song_url_item(data)
+    except HTTPException:
+        item = None
+
+    try:
+        url = _resolve_netease_song_url(data)
+    except HTTPException as e:
+        if e.status_code in (402, 403, 404) and settings.netease_unblock_enabled:
+            matched_url = await _try_netease_unblock_url(song_id, cookie)
+            if matched_url:
+                return matched_url, False, True, data
+        if e.status_code == 402:
+            trial_data = await netease.song_url(song_id=song_id, cookie=cookie, br=128000)
+            trial_url = _resolve_netease_song_url(trial_data)
+            return trial_url, True, False, trial_data
+        raise
+
+    if _is_netease_free_trial_item(item):
+        if settings.netease_unblock_enabled:
+            matched_url = await _try_netease_unblock_url(song_id, cookie)
+            if matched_url:
+                return matched_url, False, True, data
+        return url, True, False, data
+
+    return url, False, False, data
+
+
 async def _resolve_netease_playback_payload(
     *,
     song_id: str,
@@ -4497,16 +4743,15 @@ async def _resolve_netease_playback_payload(
             notice = _netease_notice_for_duration(resolved_duration_ms)
 
     data = await _request_netease_song_url(song_id=song_id, cookie=cookie, quality_level=quality_level)
-    trial = False
-    try:
-        url = _resolve_netease_song_url(data)
-    except HTTPException as e:
-        if e.status_code == 402:
-            trial_data = await netease.song_url(song_id=song_id, cookie=cookie, br=128000)
-            url = _resolve_netease_song_url(trial_data)
-            trial = True
-        else:
-            raise
+    url, trial, unblocked, _effective = await _resolve_netease_url_with_fallback(
+        song_id=song_id,
+        cookie=cookie,
+        data=data,
+    )
+    if unblocked:
+        notice = ""
+    elif trial and not notice:
+        notice = "该曲为试听版(≤30秒)，可能需要会员"
 
     return url, trial, notice, resolved_duration_ms, resolved_artist, resolved_album, resolved_artwork_url
 
@@ -4515,27 +4760,19 @@ async def _resolve_netease_playback_payload(
 async def song_url(id: str, level: str = "auto", session: Session = Depends(get_session)) -> dict:
     cookie = _get_admin_cookie(session)
     data = await _request_netease_song_url(song_id=id, cookie=cookie, quality_level=level)
-    try:
-        url = _resolve_netease_song_url(data)
-        return {
-            "url": url,
-            "trial": False,
-            "requested_level": _normalize_netease_quality_level(level, strict=True),
-            "level": _resolve_netease_song_url_level(data),
-            "br": _resolve_netease_song_url_br(data),
-        }
-    except HTTPException as e:
-        if e.status_code == 402:
-            trial_data = await netease.song_url(song_id=id, cookie=cookie, br=128000)
-            url = _resolve_netease_song_url(trial_data)
-            return {
-                "url": url,
-                "trial": True,
-                "requested_level": _normalize_netease_quality_level(level, strict=True),
-                "level": _resolve_netease_song_url_level(trial_data),
-                "br": _resolve_netease_song_url_br(trial_data),
-            }
-        raise
+    url, trial, unblocked, effective = await _resolve_netease_url_with_fallback(
+        song_id=id,
+        cookie=cookie,
+        data=data,
+    )
+    return {
+        "url": url,
+        "trial": trial,
+        "unblocked": unblocked,
+        "requested_level": _normalize_netease_quality_level(level, strict=True),
+        "level": _resolve_netease_song_url_level(effective),
+        "br": _resolve_netease_song_url_br(effective),
+    }
 
 
 
@@ -6515,6 +6752,135 @@ async def _handle_chat_command(
         await reply(f"error: {e}")
 
 
+async def _trigger_radio_autoplay(*, force: bool = False) -> dict[str, Any] | None:
+    if not force and not settings.radio_enabled:
+        return None
+    if not settings.netease_enabled:
+        msg = "网易云音乐音源已停用，无法启动电台自动续播"
+        radio_controller.mark_failure(msg)
+        if force:
+            raise HTTPException(status_code=400, detail=msg)
+        return None
+    if not force and radio_controller.consecutive_failures >= 3:
+        return None
+
+    async with _radio_autoplay_lock:
+        async with _playback_lock:
+            gen_before = _play_request_generation
+            if not force and (_current_queue_item_id is not None or _pending_play_request_generation is not None):
+                return None
+
+        avoid_n = max(0, min(200, int(getattr(settings, "radio_avoid_repeat_count", 30) or 0)))
+        session = new_session()
+        try:
+            cookie = _get_admin_cookie(session)
+            recent_rows = (
+                session.execute(
+                    select(HistoryItem.track_id, HistoryItem.title, HistoryItem.artist)
+                    .order_by(HistoryItem.id.desc())
+                    .limit(max(5, avoid_n))
+                ).all()
+            )
+        finally:
+            session.close()
+
+        extra_recent = [str(row[0] or "") for row in reversed(recent_rows) if row[0]]
+        seed_track_id = radio_controller.last_track_id or (str(recent_rows[0][0] or "") if recent_rows else "")
+        seed_title = radio_controller.last_title or (str(recent_rows[0][1] or "") if recent_rows else "")
+        seed_artist = radio_controller.last_artist or (str(recent_rows[0][2] or "") if recent_rows else "")
+
+        mode = str(getattr(settings, "radio_mode", "similar_song") or "similar_song")
+        fallback_playlist = str(getattr(settings, "radio_fallback_playlist", "") or "")
+        candidates = await radio_controller.pick_candidates(
+            mode=mode,
+            fallback_playlist=fallback_playlist,
+            avoid_repeat_count=avoid_n,
+            netease=netease,
+            cookie=cookie,
+            seed_track_id=seed_track_id,
+            seed_title=seed_title,
+            seed_artist=seed_artist,
+            extra_recent_track_ids=extra_recent,
+            limit=5,
+        )
+        if not candidates:
+            msg = (
+                "未能获取到电台候选歌曲：请确认网易云 API 可访问，并检查是否已登录网易云账号（私人 FM）或配置了兜底歌单 ID。"
+            )
+            radio_controller.mark_failure(msg)
+            logger.warning("永不断歌电台模式未找到候选曲目（mode=%s）", mode)
+            if force:
+                raise HTTPException(status_code=400, detail=msg)
+            return None
+
+        last_err = ""
+        for pick in candidates[:3]:
+            if not force:
+                async with _playback_lock:
+                    if _play_request_generation != gen_before or _current_queue_item_id is not None:
+                        return None
+            try:
+                item_id, trial = await _enqueue_netease_song(
+                    song_id=pick.track.song_id,
+                    title=pick.track.title,
+                    artist=pick.track.artist,
+                    album=pick.track.album,
+                    duration_ms=pick.track.duration_ms,
+                    artwork_url=pick.track.cover_url,
+                    play_now=True,
+                    requested_by=f"radio:{pick.source_mode}",
+                )
+            except HTTPException as exc:
+                last_err = str(exc.detail or exc)
+                if exc.status_code in (402, 403, 404, 410):
+                    continue
+                if exc.status_code == 409:
+                    return None
+                radio_controller.mark_failure(last_err)
+                if force:
+                    raise
+                return None
+            except Exception as exc:
+                last_err = f"{type(exc).__name__}: {exc}"
+                radio_controller.mark_failure(last_err)
+                if force:
+                    raise HTTPException(status_code=502, detail=f"电台续播失败：{last_err}") from exc
+                return None
+
+            radio_controller.mark_picked(
+                pick.track.song_id,
+                mode=pick.source_mode,
+                title=pick.track.title,
+            )
+            mode_label = {
+                "personal_fm": "私人 FM",
+                "similar_song": "相似歌曲",
+                "playlist": "兜底歌单",
+            }.get(pick.source_mode, pick.source_mode)
+            song_label = f"{pick.track.title} - {pick.track.artist}".strip(" -")
+            if settings.chat_announce_enabled:
+                try:
+                    await voice.send_notice(f"📻 电台自动续播（{mode_label}）: {song_label}", target_mode=2)
+                except Exception:
+                    pass
+            _broadcast_sse("queue", {"reason": "radio_autoplay", "item_id": item_id})
+            return {
+                "ok": True,
+                "item_id": item_id,
+                "trial": trial,
+                "source_mode": pick.source_mode,
+                "title": pick.track.title,
+                "artist": pick.track.artist,
+                "song_id": pick.track.song_id,
+            }
+
+        msg = last_err or "电台候选歌曲均不可播放（可能需要 VIP 或无版权），已跳过本轮"
+        radio_controller.mark_failure(msg)
+        if force:
+            raise HTTPException(status_code=400, detail=msg)
+        return None
+
+
 async def _handle_playback_finished(source_url: str) -> None:
     global _last_taken_elapsed_s
     item_id = await _take_now_playing_if_match(source_url=source_url)
@@ -6542,6 +6908,11 @@ async def _handle_playback_finished(source_url: str) -> None:
     await _continue_auto_play(item_id, repeat_finished=True)
     async with _playback_lock:
         still_idle = _current_queue_item_id is None and _pending_play_request_generation is None
+        recovery_now = _auto_play_retry_task is not None and not _auto_play_retry_task.done()
+    if still_idle and not recovery_now and settings.radio_enabled:
+        await _trigger_radio_autoplay(force=False)
+        async with _playback_lock:
+            still_idle = _current_queue_item_id is None and _pending_play_request_generation is None
     if still_idle:
         _schedule_restore_static_avatar()
     _broadcast_sse("status", {"reason": "finished"})
@@ -6867,6 +7238,8 @@ def _public_features_payload() -> dict[str, Any]:
     return {
         "saved_queues_enabled": bool(settings.saved_queues_enabled),
         "auto_resume_queue_on_startup": bool(settings.auto_resume_queue_on_startup),
+        "radio_enabled": bool(settings.radio_enabled),
+        "radio_mode": str(settings.radio_mode or "similar_song"),
         "upload_media_enabled": bool(settings.upload_media_enabled),
         "upload_media_max_mb": int(settings.upload_media_max_mb or 200),
         "netease_enabled": bool(settings.netease_enabled),
@@ -7029,6 +7402,190 @@ async def admin_diagnostics(request: Request, session: Session = Depends(get_ses
     return await run_diagnostics(session, voice)
 
 
+@app.get("/admin/diagnostics/report")
+async def admin_diagnostics_report(request: Request, session: Session = Depends(get_session)) -> dict:
+    require_admin(request, session)
+    return await build_sanitized_diagnostics_report(session, voice)
+
+
+@app.post("/admin/diagnostics/test-tone")
+async def admin_diagnostics_test_tone(request: Request, session: Session = Depends(get_session)) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    try:
+        st = await asyncio.wait_for(voice.get_status(), timeout=3.0)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Voice 服务当前不可达，请先确认语音服务运行正常后再试音。",
+        ) from exc
+    if getattr(st, "teamspeak_connected", None) is False:
+        raise HTTPException(
+            status_code=400,
+            detail="语音服务尚未连接到 TeamSpeak / Discord 频道，请先保存并应用语音连接配置。",
+        )
+    wav_path = await asyncio.to_thread(ensure_test_tone_wav, REPO_ROOT / "tmp" / "tsbot_test_tone.wav")
+    try:
+        await asyncio.wait_for(
+            voice.play(
+                str(wav_path),
+                title="TSBot 3s Test Tone",
+                requested_by="admin_test_tone",
+                artist="System Diagnostics",
+                duration_s=3.0,
+                source="system",
+            ),
+            timeout=5.0,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"发送测试音失败：{type(exc).__name__}",
+        ) from exc
+    return {"ok": True, "duration_s": 3.0, "title": "TSBot 3s Test Tone"}
+
+
+@app.get("/admin/version")
+async def admin_version(
+    request: Request,
+    force: bool = False,
+    session: Session = Depends(get_session),
+) -> dict:
+    require_admin(request, session)
+    return await check_latest_release(force=force)
+
+
+@app.post("/admin/radio/test")
+async def admin_radio_test(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    res = await _trigger_radio_autoplay(force=True)
+    return res or {"ok": False}
+
+
+def _resolve_active_sqlite_path() -> Path:
+    raw = get_sqlite_db_path()
+    if not raw:
+        raise HTTPException(status_code=400, detail="当前数据库不是 SQLite，暂不支持内建文件级备份导出")
+    p = Path(raw)
+    if not p.is_absolute():
+        p = (REPO_ROOT / p).resolve()
+    return p
+
+
+def _resolve_active_logs_dir() -> Path:
+    cfg_raw = Path(settings.voice_config_file or "./logs/voice-service.json")
+    if not cfg_raw.is_absolute():
+        cfg_raw = (REPO_ROOT / cfg_raw).resolve()
+    return cfg_raw.parent
+
+
+async def _read_bounded_backup_body(request: Request) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > MAX_BACKUP_ARCHIVE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"备份文件过大，超过上限 {MAX_BACKUP_ARCHIVE_BYTES // (1024 * 1024)} MiB",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@app.get("/admin/backup/export")
+async def admin_backup_export(
+    request: Request,
+    include_secrets: bool = True,
+    session: Session = Depends(get_session),
+) -> Response:
+    require_admin(request, session)
+    db_path = _resolve_active_sqlite_path()
+    logs_dir = _resolve_active_logs_dir()
+    driver = str(get_runtime_setting_value(session, DEFINITION_BY_KEY["voice.driver"]) or "teamspeak")
+    bot_name = str(settings.web_app_name or "主机器人")
+    try:
+        zip_bytes, _manifest = await asyncio.to_thread(
+            create_single_backup_bytes,
+            db_path=db_path,
+            logs_dir=logs_dir,
+            include_secrets=include_secrets,
+            bot_name=bot_name,
+            driver=driver,
+        )
+    except BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    suffix = "full" if include_secrets else "sanitized"
+    filename = f"tsbot-backup-{suffix}-{stamp}.zip"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.post("/admin/backup/inspect")
+async def admin_backup_inspect(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    raw = await _read_bounded_backup_body(request)
+    try:
+        info = await asyncio.to_thread(inspect_backup_bytes, raw)
+    except BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    info.pop("_entries", None)
+    return info
+
+
+@app.post("/admin/backup/restore")
+async def admin_backup_restore(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> dict:
+    _, admin_session = require_admin(request, session)
+    require_csrf(request, admin_session)
+    raw = await _read_bounded_backup_body(request)
+    db_path = _resolve_active_sqlite_path()
+    logs_dir = _resolve_active_logs_dir()
+    try:
+        result = await asyncio.to_thread(
+            restore_single_backup_bytes,
+            raw,
+            db_path=db_path,
+            logs_dir=logs_dir,
+        )
+    except BackupError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    with new_session() as fresh:
+        try:
+            apply_backend_settings(fresh)
+            write_voice_config(fresh, force_restart=True)
+            netease._base = settings.netease_api_base.rstrip("/")
+            _sync_provider_runtime_configs()
+            radio_controller.reset_failures()
+            radio_controller.clear_playlist_cache()
+        except Exception as exc:
+            result.setdefault("warnings", []).append(
+                f"配置已写入数据库，但部分加密项即时重载失败（{type(exc).__name__}），请核对加密密钥后重启服务。"
+            )
+    _broadcast_sse("features")
+    return result
+
+
 @app.put("/admin/settings")
 async def admin_update_settings(
     req: SettingsUpdateRequest,
@@ -7051,6 +7608,9 @@ async def admin_update_settings(
             _schedule_ts_description_update()
         if any(key.startswith("backend.levels_") for key in req.values):
             await _reconcile_levels_service()
+        if any(key.startswith("backend.radio_") for key in req.values):
+            radio_controller.reset_failures()
+            radio_controller.clear_playlist_cache()
         if "voice.ts3_dynamic_cover_avatar" in req.values and not settings.ts3_dynamic_cover_avatar:
             try:
                 await voice.set_avatar("")
@@ -7276,22 +7836,18 @@ async def admin_debug_song_url(request: Request, id: str, level: str = "auto", s
 
     requested_level = _normalize_netease_quality_level(level, strict=True)
     data = await _request_netease_song_url(song_id=id, cookie=cookie, quality_level=requested_level)
-    trial = False
-    try:
-        url = _resolve_netease_song_url(data)
-    except HTTPException as e:
-        if e.status_code == 402:
-            trial_data = await netease.song_url(song_id=id, cookie=cookie, br=128000)
-            url = _resolve_netease_song_url(trial_data)
-            trial = True
-        else:
-            raise
+    url, trial, unblocked, effective = await _resolve_netease_url_with_fallback(
+        song_id=id,
+        cookie=cookie,
+        data=data,
+    )
 
-    it = _extract_netease_song_url_item(data)
+    it = _extract_netease_song_url_item(effective)
 
     return {
         "song_id": id,
         "trial": trial,
+        "unblocked": unblocked,
         "duration_ms": dt,
         "url": url,
         "requested_level": requested_level,
@@ -8999,10 +9555,10 @@ async def netease_playlist_detail(playlist_id: str) -> dict:
 
 @app.get("/netease/song/{song_id}/lyric")
 async def netease_song_lyric(song_id: str) -> dict:
-    """获取歌词"""
+    """获取歌词（优先 /lyric/new 返回 yrc 逐字歌词，旧版自动回退 /lyric）"""
     try:
         cookie = _get_admin_cookie_or_none()
-        result = await netease.lyric(song_id, cookie=cookie)
+        result = await netease.lyric_new(song_id, cookie=cookie)
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -9017,6 +9573,91 @@ async def netease_recommend_playlists(limit: int = 30) -> dict:
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+def _resolve_netease_discovery_cookie(request: Request) -> str | None:
+    if (request.headers.get("x-netease-cookie") or "").strip():
+        try:
+            return _get_netease_cookie_from_header(request)
+        except HTTPException:
+            return None
+    return _get_admin_cookie_or_none()
+
+
+@app.get("/netease/toplist")
+async def netease_toplist(limit: int = 12) -> dict:
+    """网易云官方排行榜"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    try:
+        raw = await netease.toplist()
+        items = (raw or {}).get("list") or []
+        result: list[dict] = []
+        if isinstance(items, list):
+            for entry in items[: max(1, min(limit, 50))]:
+                if not isinstance(entry, dict):
+                    continue
+                pid = entry.get("id")
+                if not pid:
+                    continue
+                result.append(
+                    {
+                        "id": str(pid),
+                        "name": str(entry.get("name") or pid),
+                        "coverImgUrl": str(entry.get("coverImgUrl") or ""),
+                        "updateFrequency": str(entry.get("updateFrequency") or ""),
+                        "description": str(entry.get("description") or ""),
+                        "playCount": int(entry.get("playCount") or 0),
+                        "trackCount": int(entry.get("trackCount") or 0),
+                    }
+                )
+        return {"list": result}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/netease/recommend/songs")
+async def netease_recommend_songs(request: Request) -> dict:
+    """网易云每日推荐歌曲（需登录网易云账号 Cookie）"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    cookie = _resolve_netease_discovery_cookie(request)
+    if not cookie:
+        return {"requires_login": True, "songs": []}
+    try:
+        raw = await netease.recommend_songs(cookie=cookie)
+        code = (raw or {}).get("code")
+        if code in (301, 302, 401):
+            return {"requires_login": True, "songs": []}
+        data_block = (raw or {}).get("data")
+        daily = (data_block.get("dailySongs") if isinstance(data_block, dict) else None) or (raw or {}).get("recommend") or []
+        songs = [_mirror_netease_song_fields(dict(s)) for s in daily if isinstance(s, dict) and s.get("id")]
+        return {"requires_login": False, "songs": songs}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/netease/personal-fm")
+async def netease_personal_fm(request: Request) -> dict:
+    """网易云私人 FM 推荐曲目（需登录网易云账号 Cookie）"""
+    _require_source_enabled(settings.netease_enabled, "网易云音乐")
+    cookie = _resolve_netease_discovery_cookie(request)
+    if not cookie:
+        return {"requires_login": True, "songs": []}
+    try:
+        raw = await netease.personal_fm(cookie=cookie)
+        code = (raw or {}).get("code")
+        if code in (301, 302, 401):
+            return {"requires_login": True, "songs": []}
+        fm_items = (raw or {}).get("data") or []
+        songs = [_mirror_netease_song_fields(dict(s)) for s in fm_items if isinstance(s, dict) and s.get("id")]
+        return {"requires_login": False, "songs": songs}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 def _get_admin_cookie_or_none() -> str | None:
@@ -9275,9 +9916,11 @@ async def admin_qqmusic_qr_confirm(
             logger.info("QQ Music QR login cookie saved (cookie-only fallback)")
         else:
             logger.warning("QQ Music QR confirmation returned no cookie")
+    ok = bool(c)
     return {
-        "ok": True,
-        "admin_cookie_set": bool(c),
+        "ok": ok,
+        "admin_cookie_set": ok,
+        "message": "" if ok else "扫码确认后未能换取登录凭据，请重试",
         "uin": qqmusic.get_uin(),
         "session": qq_managed_session.status_payload(uin=qqmusic.get_uin()),
         "raw": raw_res,

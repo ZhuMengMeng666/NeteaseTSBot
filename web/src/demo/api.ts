@@ -1,4 +1,5 @@
 import snapshot from './snapshot.json'
+import { synthesizeDemoWords } from '../utils/lyricsWord'
 
 // All demo changes live in this tab's memory. This module never makes network requests.
 const fallbackCover = `${import.meta.env.BASE_URL}demo-cover.svg`
@@ -517,6 +518,53 @@ let savedQueues: SavedQueueDemo[] = [
 ]
 let nextSavedQueueId = 2
 
+interface DemoManagedBot {
+  id: string
+  name: string
+  is_default: boolean
+  driver: 'teamspeak' | 'discord'
+  auto_start: boolean
+  status: 'running' | 'starting' | 'stopped' | 'error'
+  backend_port: number
+  grpc_port: number
+  teamspeak_connected: boolean
+  playback_state: string
+  now_playing_title: string
+  console_url: string
+}
+
+let demoManagedBots: DemoManagedBot[] = [
+  {
+    id: 'default',
+    name: '主机器人 (TS6 音乐厅)',
+    is_default: true,
+    driver: 'teamspeak',
+    auto_start: true,
+    status: 'running',
+    backend_port: 8009,
+    grpc_port: 50051,
+    teamspeak_connected: true,
+    playback_state: 'STATE_PLAYING',
+    now_playing_title: '晴天',
+    console_url: '/s/default/search',
+  },
+  {
+    id: 'squad-room',
+    name: '开黑二号房 (Discord DAVE)',
+    is_default: false,
+    driver: 'discord',
+    auto_start: true,
+    status: 'running',
+    backend_port: 8101,
+    grpc_port: 50101,
+    teamspeak_connected: true,
+    playback_state: 'STATE_IDLE',
+    now_playing_title: '',
+    console_url: '/s/squad-room/search',
+  },
+]
+let nextDemoBotPortOffset = 2
+
 const DEMO_SENSITIVE_KEYS = new Set([
   'backend.api_tokens',
   'backend.jellyfin_api_key',
@@ -565,8 +613,11 @@ const initialSettings = (): Record<string, string | number | boolean> => ({
   'backend.api_tokens': '',
   // 音乐平台 (music_netease / music_qqmusic / music_kugou / music_jellyfin / music / music_universal)
   'backend.netease_enabled': true,
-  'backend.netease_api_base': 'http://netease-api:3000/',
+  'backend.netease_api_base': 'http://ncm-api:3000/',
   'backend.netease_default_quality': 'auto',
+  'backend.netease_random_cn_ip': false,
+  'backend.netease_unblock_enabled': false,
+  'backend.netease_unblock_sources': '',
   'backend.qqmusic_enabled': true,
   'backend.qqmusic_default_quality': '320',
   'backend.qqmusic_auto_renew_enabled': true,
@@ -618,6 +669,11 @@ const initialSettings = (): Record<string, string | number | boolean> => ({
   'backend.auto_resume_queue_on_startup': false,
   'backend.upload_media_enabled': false,
   'backend.upload_media_max_mb': 200,
+  // 永不断歌电台 (radio)
+  'backend.radio_enabled': false,
+  'backend.radio_mode': 'similar_song',
+  'backend.radio_fallback_playlist': '',
+  'backend.radio_avoid_repeat_count': 30,
   // TeamSpeak 连接 (teamspeak)
   'voice.ts3_host': 'ts.example.com',
   'voice.ts3_port': 9987,
@@ -688,6 +744,9 @@ const labels: Record<string, string> = {
   'backend.netease_enabled': '启用网易云音乐音源',
   'backend.netease_api_base': '网易云 API 地址',
   'backend.netease_default_quality': '默认请求音质',
+  'backend.netease_random_cn_ip': '海外防风控：随机国内 IP（randomCNIP）',
+  'backend.netease_unblock_enabled': '灰歌与 30 秒 VIP 试听自动解灰',
+  'backend.netease_unblock_sources': '解灰音源优先级（可选）',
   'backend.qqmusic_enabled': '启用 QQ 音乐音源',
   'backend.qqmusic_default_quality': '默认请求音质',
   'backend.qqmusic_auto_renew_enabled': 'QQ 音乐自动续期',
@@ -734,6 +793,10 @@ const labels: Record<string, string> = {
   'backend.bot_locale': '机器人回复语言',
   'backend.saved_queues_enabled': '启用保存/加载队列清单',
   'backend.auto_resume_queue_on_startup': '重启后自动恢复队列播放',
+  'backend.radio_enabled': '启用永不断歌电台模式',
+  'backend.radio_mode': '电台续播来源',
+  'backend.radio_fallback_playlist': '兜底歌单 ID 或链接',
+  'backend.radio_avoid_repeat_count': '电台近期去重窗口（首）',
   'backend.upload_media_enabled': '启用网页拖拽上传本地音视频临时播歌',
   'backend.upload_media_max_mb': '单次上传文件大小上限（MiB）',
   'voice.driver': '语音驱动类型',
@@ -788,7 +851,10 @@ const demoSettingHelp: Record<string, string> = {
   'backend.playback_exhausted_action': 'SKIP：本轮暂时跳过，保留队列条目；WAIT：保留当前目标，冷却后开启下一轮重试。',
   'backend.playback_cooldown_seconds': '触发冷却后暂停重试恢复的时长（30–3600 秒）。',
   'backend.playback_failed_tracks_before_cooldown': '达到此数量后先冷却，防止音乐源整体异常时快速遍历队列。',
-  'backend.netease_default_quality': '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。',
+  'backend.netease_default_quality': '支持标准至超清母带 / 臻音全景声（vivid）；平台权限与试听限制仍适用。',
+  'backend.netease_random_cn_ip': '开启后向网易云 API 附加 randomCNIP=true，可缓解海外 VPS 触发 -460/-462 风控。',
+  'backend.netease_unblock_enabled': '开启后遇灰歌或 30 秒 VIP 试听时自动调用 /song/url/match 匹配完整播放源。',
+  'backend.netease_unblock_sources': '逗号分隔的匹配音源，例如 pyncmd,kuwo,kugou,qq,migu；留空使用服务端默认顺序。',
   'backend.qqmusic_default_quality': '请求音质不保证实际格式或完整歌曲；平台权限与试听限制仍适用。',
   'backend.qqmusic_auto_renew_enabled': '扫码登录获得续期凭据后，每 24 小时或在到期前自动续期；手动粘贴 Cookie 模式不会自动续期。',
   'backend.kugou_default_quality': '128/320 为 MP3，flac/high 为无损（需酷狗 VIP 权限）。',
@@ -804,6 +870,10 @@ const demoSettingHelp: Record<string, string> = {
   'voice.auto_pause_empty_channel': '机器人所在频道没有其他成员时自动暂停，有成员进入频道后自动恢复；不会误恢复手动暂停的曲目。',
   'backend.saved_queues_enabled': '开启后可在队列页和聊天命令（!save / !load / !queues）保存、替换或追加已存队列清单。',
   'backend.auto_resume_queue_on_startup': '开启后，服务重启且队列非空时自动从队首恢复播放。',
+  'backend.radio_enabled': '默认关闭。开启后，当队列自然放空时自动接管续播（按所选电台来源挑选下一首）。',
+  'backend.radio_mode': '支持相似歌曲电台（/simi/song）、网易云私人 FM 与指定兜底歌单随机续播。',
+  'backend.radio_fallback_playlist': '填写网易云歌单 ID 或链接（如 3778678），供歌单模式与其他模式无结果时兜底。',
+  'backend.radio_avoid_repeat_count': '电台选歌时尽量避开最近播放过的 N 首曲目（0–200，默认 30）。',
   'backend.upload_media_enabled': '开启后可在搜索页拖拽上传本地音频/视频，播放结束或清空队列后自动清理临时文件。',
   'backend.upload_media_max_mb': '限制单个上传音视频文件的最大体积（5–2048 MiB）。',
   'backend.api_tokens': '多个 Token 使用逗号分隔；演示模式不保存真实凭据。',
@@ -813,6 +883,7 @@ const demoSettingHelp: Record<string, string> = {
 
 const qualityOptions: Record<string, string[]> = {
   'backend.playback_exhausted_action': ['SKIP', 'WAIT'],
+  'backend.radio_mode': ['similar_song', 'personal_fm', 'playlist'],
   'web.log_level': ['DEBUG', 'INFO', 'WARN', 'ERROR'],
   'backend.log_level': ['DEBUG', 'INFO', 'WARNING', 'ERROR'],
   'voice.log_level': ['DEBUG', 'INFO', 'WARNING', 'ERROR'],
@@ -827,6 +898,7 @@ const qualityOptions: Record<string, string[]> = {
     'sky',
     'dolby',
     'jymaster',
+    'vivid',
   ],
   'backend.qqmusic_default_quality': ['m4a', '128', '320'],
   'backend.kugou_default_quality': ['128', '320', 'flac', 'high'],
@@ -1115,6 +1187,7 @@ function advance(direction: number) {
 
 function demoSettingGroup(key: string): string {
   if (key.startsWith('backend.playback_')) return 'recovery'
+  if (key.startsWith('backend.radio_')) return 'radio'
   if (
     key === 'backend.saved_queues_enabled' ||
     key === 'backend.auto_resume_queue_on_startup' ||
@@ -1274,18 +1347,31 @@ function formatLrcTag(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${secs}`
 }
 
-function resolveLyricsForItem(itemId: number): SnapshotLyricLine[] {
+function enrichDemoLyricsWithWords(lines: SnapshotLyricLine[]) {
+  return lines.map((line, idx) => {
+    const next = lines[idx + 1]
+    const span = next ? Math.max(0.8, next.time - line.time) : 4.0
+    const words = synthesizeDemoWords(line.text, line.time, span)
+    return {
+      ...line,
+      end_time: Number((line.time + span).toFixed(3)),
+      ...(words.length ? { words } : {}),
+    }
+  })
+}
+
+function resolveLyricsForItem(itemId: number) {
   const queued = queue.find((item) => item.id === itemId)
   if (queued) {
     const neteaseMatch = /^netease:(\d+)$/.exec(queued.track_id)
     if (neteaseMatch) {
       const lines = data.lyricsBySongId[neteaseMatch[1]]
-      if (lines?.length) return lines
+      if (lines?.length) return enrichDemoLyricsWithWords(lines)
     }
     return [{ time: 0, text: `${queued.title} · 暂无离线演示歌词` }]
   }
   const bySong = data.lyricsBySongId[String(itemId)]
-  if (bySong?.length) return bySong
+  if (bySong?.length) return enrichDemoLyricsWithWords(bySong)
   return [{ time: 0, text: '欢迎来到 TSBot 在线体验' }]
 }
 
@@ -1325,6 +1411,8 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
   const demoFeatures = {
     saved_queues_enabled: Boolean(settings['backend.saved_queues_enabled']),
     auto_resume_queue_on_startup: Boolean(settings['backend.auto_resume_queue_on_startup']),
+    radio_enabled: Boolean(settings['backend.radio_enabled']),
+    radio_mode: String(settings['backend.radio_mode'] || 'similar_song'),
     upload_media_enabled: Boolean(settings['backend.upload_media_enabled']),
     upload_media_max_mb: Number(settings['backend.upload_media_max_mb'] || 200),
     netease_enabled: Boolean(settings['backend.netease_enabled']),
@@ -1766,6 +1854,35 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
         : data.playlists
     const playlists = (filtered.length ? filtered : data.playlists).map(toPlaylistPayload)
     result = { playlists, result: playlists }
+  } else if (route === '/netease/toplist') {
+    const freqs = ['刚刚更新', '每天更新', '每周四更新', '每周五更新']
+    result = {
+      list: data.playlists.slice(0, 8).map((pl, idx) => ({
+        id: String(pl.id),
+        name: pl.name,
+        coverImgUrl: pl.cover || fallbackCover,
+        updateFrequency: freqs[idx % freqs.length],
+        description: pl.description,
+        playCount: pl.playCount,
+        trackCount: pl.trackCount || pl.trackIds.length,
+      })),
+    }
+  } else if (route === '/netease/recommend/songs') {
+    const reasons = ['根据你的红心推荐', '超 78% 人单曲循环', '近期热门好评', '与你常听风格契合']
+    result = {
+      requires_login: false,
+      songs: data.songs.slice(0, 12).map((s, idx) => ({
+        ...toNeteaseSong(s),
+        fee: idx % 3 === 0 ? 1 : 0,
+        reason: reasons[idx % reasons.length],
+      })),
+    }
+  } else if (route === '/netease/personal-fm') {
+    const offset = Math.floor(Math.random() * Math.max(1, data.songs.length - 4))
+    result = {
+      requires_login: false,
+      songs: data.songs.slice(offset, offset + 5).map(toNeteaseSong),
+    }
   } else if (route === '/netease/likes') {
     result = {
       songs: data.songs.slice(0, 12).map(toNeteaseSong),
@@ -1890,12 +2007,204 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       demo: true,
       ready: true,
+      driver: String(settings['voice.driver'] || 'teamspeak'),
+      deployment_mode: 'aio',
+      version: '1.4.3',
       checks: [
-        check('backend', '后端服务', '模拟后端就绪'),
-        check('voice', 'Voice 服务', '模拟语音服务就绪'),
+        check('backend', '后端与数据库', '模拟后端与数据库读取正常'),
+        check('encryption', '启动加密密钥', '模拟自动持久化加密密钥已就绪 (data/.cookie_key)'),
+        { ...check('voice', 'Voice 服务', '模拟语音服务就绪（耗时 6 ms）'), latency_ms: 6 },
         check('teamspeak', 'TeamSpeak 连接', '模拟机器人已连接；未连接真实服务器'),
-        check('netease', '网易云 API', '模拟音乐接口就绪'),
+        { ...check('netease', '网易云 API（可选）', '模拟音乐接口就绪（耗时 42 ms）；已登录演示账号'), latency_ms: 42 },
+        check('ffmpeg', 'FFmpeg 音频引擎', '已检测到内置 FFmpeg（Demo 模拟）'),
+        check('disk_space', '数据目录与磁盘空间', '数据目录可写，当前可用空间约 128.0 GiB（Demo 模拟）'),
       ],
+    }
+  } else if (route === '/admin/diagnostics/report' && method === 'GET') {
+    result = {
+      demo: true,
+      ready: true,
+      driver: String(settings['voice.driver'] || 'teamspeak'),
+      version: '1.4.3',
+      generated_at: new Date().toISOString(),
+      markdown: [
+        '### NeteaseTSBot Sanitized Diagnostics Report (Demo)',
+        '',
+        '- **Version**: `v1.4.3`',
+        `- **Voice Driver**: \`${String(settings['voice.driver'] || 'teamspeak')}\``,
+        '- **Overall Ready**: `Yes (Demo Simulation)`',
+        '',
+        '_Note: Demo mode simulated output. Cookies, tokens, and secrets are never included._',
+      ].join('\n'),
+    }
+  } else if (route === '/admin/diagnostics/test-tone' && method === 'POST') {
+    result = {
+      ok: true,
+      demo: true,
+      duration_s: 3.0,
+      title: 'TSBot 3s Test Tone (Demo)',
+    }
+  } else if (route === '/admin/radio/test' && method === 'POST') {
+    const mode = String(settings['backend.radio_mode'] || 'similar_song')
+    const sample = data.songs[Math.floor(Math.random() * data.songs.length)] || data.songs[0]
+    const item = toQueueTrack(sample, nextId++, 'netease')
+    queue.push(item)
+    choose(item.id)
+    playing = true
+    result = {
+      ok: true,
+      item_id: item.id,
+      trial: false,
+      source_mode: mode,
+      title: item.title,
+      artist: item.artist,
+      song_id: item.track_id.replace(/^netease:/, ''),
+    }
+  } else if (
+    (route === '/admin/backup/export' || route === '/api/manager/backup/export') &&
+    method === 'GET'
+  ) {
+    const isMulti = route.startsWith('/api/manager/')
+    const includeSec = url.searchParams.get('include_secrets') !== 'false'
+    result = {
+      demo: true,
+      schema_version: 1,
+      app_version: '1.4.3',
+      created_at: new Date().toISOString(),
+      scope: isMulti ? 'multi' : 'single',
+      include_secrets: includeSec,
+      bots: isMulti
+        ? demoManagedBots.map((b) => ({ id: b.id, name: b.name, driver: b.driver, is_default: b.is_default }))
+        : [{ id: 'default', name: '主机器人', driver: 'teamspeak', is_default: true }],
+    }
+  } else if (
+    (route === '/admin/backup/inspect' || route === '/api/manager/backup/inspect') &&
+    method === 'POST'
+  ) {
+    result = {
+      valid: true,
+      schema_version: 1,
+      app_version: '1.4.3',
+      created_at: new Date().toISOString(),
+      scope: demoManagedBots.length > 1 ? 'multi' : 'single',
+      include_secrets: true,
+      has_cookie_key: true,
+      has_extra_bots: demoManagedBots.length > 1,
+      bot_count: demoManagedBots.length,
+      bots: demoManagedBots.map((b) => ({ id: b.id, name: b.name, driver: b.driver, is_default: b.is_default })),
+      file_count: 5,
+      total_bytes: 245760,
+      warnings: ['演示模式仅模拟备份校验与恢复流程，不会修改真实数据。'],
+    }
+  } else if (
+    (route === '/admin/backup/restore' || route === '/api/manager/backup/restore') &&
+    method === 'POST'
+  ) {
+    result = {
+      ok: true,
+      scope: demoManagedBots.length > 1 ? 'multi' : 'single',
+      include_secrets: true,
+      restored_extra_bots: demoManagedBots.filter((b) => !b.is_default).map((b) => b.id),
+      pre_restore_backup: './data/backups/pre-restore-demo',
+      relogin_required: false,
+      restart_recommended: false,
+      warnings: [],
+    }
+  } else if (route === '/api/manager/capabilities' && method === 'GET') {
+    result = {
+      enabled: true,
+      mode: 'aio',
+      bot_count: demoManagedBots.length,
+      max_bots: 20,
+    }
+  } else if (route === '/api/manager/auth' && method === 'GET') {
+    result = { authenticated: true, must_change_password: false, csrf_token: 'demo-manager-csrf' }
+  } else if (route === '/api/manager/bots' && method === 'GET') {
+    result = {
+      mode: 'aio',
+      max_bots: 20,
+      bots: demoManagedBots.map((b) => ({ ...b })),
+      servers: demoManagedBots.map((b) => ({ id: b.id, name: b.name })),
+    }
+  } else if (route === '/api/manager/bots' && method === 'POST') {
+    const name = String(body.name || '').trim()
+    if (!name) throw new Error('机器人名称不能为空')
+    const rawId = String(body.id || '').trim().toLowerCase()
+    const slug = rawId || `bot-${nextDemoBotPortOffset}`
+    if (demoManagedBots.some((b) => b.id === slug)) throw new Error(`机器人 ID '${slug}' 已存在`)
+    const offset = nextDemoBotPortOffset++
+    const created: DemoManagedBot = {
+      id: slug,
+      name,
+      is_default: false,
+      driver: body.driver === 'discord' ? 'discord' : 'teamspeak',
+      auto_start: body.auto_start !== false,
+      status: body.start_now === false ? 'stopped' : 'running',
+      backend_port: 8100 + offset,
+      grpc_port: 50100 + offset,
+      teamspeak_connected: body.start_now !== false,
+      playback_state: 'STATE_IDLE',
+      now_playing_title: '',
+      console_url: `/s/${slug}/search`,
+    }
+    demoManagedBots.push(created)
+    result = {
+      ok: true,
+      bot: { ...created },
+      cloned_admin_password: body.clone_admin_password !== false,
+      servers: demoManagedBots.map((b) => ({ id: b.id, name: b.name })),
+    }
+  } else if (/^\/api\/manager\/bots\/[^/]+$/.test(route) && (method === 'PATCH' || method === 'PUT')) {
+    const bid = decodeURIComponent(route.split('/')[4] || '')
+    const found = demoManagedBots.find((b) => b.id === bid)
+    if (!found) throw new Error('未找到机器人实例')
+    if (typeof body.name === 'string' && body.name.trim()) found.name = body.name.trim()
+    if (typeof body.auto_start === 'boolean' && !found.is_default) found.auto_start = body.auto_start
+    result = { ok: true, bot: { ...found } }
+  } else if (/^\/api\/manager\/bots\/[^/]+\/(start|stop|restart)$/.test(route) && method === 'POST') {
+    const parts = route.split('/')
+    const bid = decodeURIComponent(parts[4] || '')
+    const action = parts[5]
+    const found = demoManagedBots.find((b) => b.id === bid)
+    if (!found || found.is_default) throw new Error('该实例不支持此操作')
+    if (action === 'stop') {
+      found.status = 'stopped'
+      found.teamspeak_connected = false
+    } else {
+      found.status = 'running'
+      found.teamspeak_connected = true
+    }
+    result = { ok: true, bot: { ...found } }
+  } else if (/^\/api\/manager\/bots\/[^/]+$/.test(route) && method === 'DELETE') {
+    const bid = decodeURIComponent(route.split('/')[4] || '')
+    if (bid === 'default') throw new Error('主机器人实例不可删除')
+    demoManagedBots = demoManagedBots.filter((b) => b.id !== bid)
+    result = {
+      ok: true,
+      deleted: bid,
+      purged: url.searchParams.get('purge_data') === 'true',
+      servers: demoManagedBots.map((b) => ({ id: b.id, name: b.name })),
+    }
+  } else if (route === '/admin/version' && method === 'GET') {
+    result = {
+      current_version: '1.4.3',
+      latest_version: '1.4.3',
+      update_available: false,
+      release_url: 'https://github.com/yichen11818/NeteaseTSBot/releases',
+      release_name: 'v1.4.3',
+      release_notes: [
+        '### v1.4.3 更新摘要',
+        '- WebUI 内置多机器人动态管理（AIO 单容器 & Windows/Linux 绿色包免改 Compose 热增删）',
+        '- 永不断歌电台模式（队列放空自动接管：网易云私人 FM / 相似歌曲 / 兜底歌单，默认关闭）',
+        '- Web 端新版本检测与升级摘要提示',
+        '- 配置与多机器人一键备份 / 导出恢复（Windows 绿色包 ↔ NAS / Docker 跨机无缝迁移）',
+        '- 一键部署加固：启动器端口冲突自动避让 + 中文一键排错自诊断',
+      ].join('\n'),
+      published_at: new Date().toISOString(),
+      prerelease: false,
+      assets: [],
+      deployment_mode: 'aio',
+      reachable: true,
     }
   } else if (route === '/saved-queues' && method === 'GET') {
     result = {

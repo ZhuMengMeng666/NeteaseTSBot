@@ -29,6 +29,7 @@ import LoadingSpinner from '../components/LoadingSpinner.vue'
 import FloatingErrorToast from '../components/FloatingErrorToast.vue'
 import UniversalSourcePanel from '../components/UniversalSourcePanel.vue'
 import ExtendedSourcesPanel from '../components/ExtendedSourcesPanel.vue'
+import NeteaseDiscoveryPanel from '../components/NeteaseDiscoveryPanel.vue'
 import { detectSharePlatform, isSharePlatformEnabled, type ShareSourceFlags } from '../utils/shareDetect'
 import {
   canUseAggregatedSearch,
@@ -50,15 +51,39 @@ import {
   type AggregatedSourceSummary,
   type AggregatedTrack,
 } from '../utils/aggregatedSearch'
+import { DOCS_URL } from '../projectLinks'
 import { useI18n } from '../i18n'
 import { getFavoriteSongKey, getFavoriteSongs, isFavoriteSong, toggleFavoriteSong } from '../utils/favorites'
 import { buildNeteaseQueuePayload } from '../utils/queue'
 import { qqmusicQualityPayload } from '../utils/qqmusicQuality'
 import { useTransientMessage } from '../composables/useTransientMessage'
 import { DEMO_MODE } from '../demoMode'
+import { serverStorageKey } from '../servers'
+import { hostCookieConfigRoute } from '../hostRuntime'
+
+const SEARCH_HISTORY_KEY = serverStorageKey('search-history')
 
 const keywords = ref('')
 const error = ref('')
+const neteaseApiReachable = ref<boolean | null>(null)
+const neteaseDocsUrl = computed(() =>
+  isEn.value ? `${DOCS_URL}en/config/netease-api` : `${DOCS_URL}config/netease-api`,
+)
+const fallbackBuiltInPlatform = computed<SearchPlatformId | null>(() => {
+  if (qqmusicEnabled.value) return 'qqmusic'
+  if (bilibiliEnabled.value) return 'bilibili'
+  if (kugouEnabled.value) return 'kugou'
+  if (ytdlpEnabled.value) return 'ytdlp'
+  return null
+})
+function switchToBuiltInFallback() {
+  const next = fallbackBuiltInPlatform.value
+  if (!next) return
+  selectPlatform(next)
+  if (keywords.value.trim() && (next === 'qqmusic' || next === 'bilibili')) {
+    void search()
+  }
+}
 const status = ref('')
 const songs = ref<any[]>([])
 const loading = ref(false)
@@ -67,7 +92,8 @@ const hotSearches = ref<any[]>([])
 const showSuggestions = ref(false)
 const isSearchFocused = ref(false)
 const defaultKeyword = ref('')
-const { t, bi } = useI18n()
+const { t, bi, isEn } = useI18n()
+const cookieConfigLink = computed(() => hostCookieConfigRoute(bi) ?? { to: '/cookie', label: t('search.configureQQ') })
 const selectedPlatform = ref<SearchPlatformId>('all')
 const sourceFeatures = ref<SourceFeatureFlags>({ ...DEFAULT_SOURCE_FEATURES })
 const neteaseEnabled = computed(() => sourceFeatures.value.netease_enabled)
@@ -241,7 +267,7 @@ function toggleLocalFav(song: any) {
 // 搜索历史管理
 function loadSearchHistory() {
   try {
-    const history = localStorage.getItem('search-history')
+    const history = localStorage.getItem(SEARCH_HISTORY_KEY)
     if (history) {
       searchHistory.value = JSON.parse(history)
     }
@@ -252,7 +278,7 @@ function loadSearchHistory() {
 
 function saveSearchHistory() {
   try {
-    localStorage.setItem('search-history', JSON.stringify(searchHistory.value))
+    localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(searchHistory.value))
   } catch (e) {
     // 忽略存储错误
   }
@@ -467,8 +493,10 @@ async function loadHotSearches() {
   try {
     const res = await apiGet<any>('/netease/search/hot')
     hotSearches.value = res?.result?.hots || []
+    neteaseApiReachable.value = true
   } catch (e) {
     hotSearches.value = []
+    neteaseApiReachable.value = false
   }
 }
 
@@ -476,8 +504,10 @@ async function loadDefaultKeyword() {
   try {
     const res = await apiGet<any>('/netease/search/default')
     defaultKeyword.value = res?.data?.showKeyword || res?.data?.realkeyword || ''
+    neteaseApiReachable.value = true
   } catch (e) {
     defaultKeyword.value = ''
+    if (neteaseApiReachable.value === null) neteaseApiReachable.value = false
   }
 }
 
@@ -1201,11 +1231,11 @@ onMounted(async () => {
           </div>
           <RouterLink
             v-else
-            to="/cookie"
+            :to="cookieConfigLink.to"
             class="flex items-center gap-1 px-3 py-1.5 text-sm font-medium text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
           >
             <Settings :size="16" />
-            {{ t('search.configureQQ') }}
+            {{ cookieConfigLink.label || t('search.configureQQ') }}
           </RouterLink>
         </div>
       </div>
@@ -1404,7 +1434,58 @@ onMounted(async () => {
       </div>
 
       <!-- Status messages -->
-      <div v-if="error" class="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3 text-red-700">
+      <div
+        v-if="selectedPlatform === 'netease' && (error || neteaseApiReachable === false)"
+        class="mb-6 rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-amber-900 space-y-3"
+      >
+        <div class="flex items-start gap-2.5">
+          <AlertTriangle :size="18" class="mt-0.5 shrink-0 text-amber-600" />
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="text-sm font-semibold">
+              {{ bi('网易云音乐 API 尚未连接或未启动', 'NetEase Cloud Music API Is Not Connected') }}
+            </div>
+            <p class="text-xs leading-5 opacity-90">
+              {{
+                bi(
+                  '网易云音乐需要搭配外部 ncm-api 容器使用（一键启动：docker compose -f docker-compose.prebuilt.yml --profile netease up -d，后端会自动对接 http://ncm-api:3000/）。QQ 音乐、酷狗直连、B 站与 YouTube 无需此容器，可立即使用。',
+                  'NetEase Cloud Music requires a self-hosted ncm-api container (launch with: docker compose -f docker-compose.prebuilt.yml --profile netease up -d, auto-wired to http://ncm-api:3000/). QQ Music, Kugou Direct, Bilibili, and YouTube work right away without it.',
+                )
+              }}
+            </p>
+            <p v-if="error" class="text-xs font-mono text-red-700 bg-white/70 rounded px-2 py-1 border border-amber-200/80 break-all">
+              {{ error }}
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 pl-7">
+          <a
+            :href="neteaseDocsUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn-primary !px-3 !py-1.5 text-xs"
+          >
+            {{ bi('网易云 API 一键启动指南', 'NetEase API Launch Guide') }}
+            <ExternalLink :size="13" />
+          </a>
+          <RouterLink
+            to="/settings?group=music_netease"
+            class="btn-secondary !px-3 !py-1.5 text-xs"
+          >
+            <Settings :size="13" />
+            {{ bi('前往配置 API 地址', 'Configure API URL') }}
+          </RouterLink>
+          <button
+            v-if="fallbackBuiltInPlatform"
+            type="button"
+            class="btn-secondary !px-3 !py-1.5 text-xs"
+            @click="switchToBuiltInFallback"
+          >
+            {{ bi('改用开箱即用的内置音源搜索', 'Switch to Built-in Source') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-else-if="error" class="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3 text-red-700">
         <div class="font-medium">{{ bi('搜索失败', 'Search failed') }}</div>
         <div class="text-sm opacity-90 border-l border-red-200 pl-3">{{ error }}</div>
       </div>
@@ -1474,6 +1555,13 @@ onMounted(async () => {
             </button>
           </div>
         </div>
+
+        <!-- NetEase Discovery (Official Charts / Daily Picks / Personal FM) -->
+        <NeteaseDiscoveryPanel
+          v-if="selectedPlatform === 'netease' && neteaseApiReachable !== false"
+          @status="onUniversalStatus"
+          @error="onUniversalError"
+        />
       </div>
 
       <!-- Aggregated multi-source results -->
@@ -1875,11 +1963,19 @@ onMounted(async () => {
                 </div>
 
                 <div class="min-w-0 flex-1">
-                  <div
-                    class="font-semibold text-gray-900 line-clamp-2 sm:line-clamp-1 text-sm leading-snug group-hover:text-blue-600 transition-colors"
-                    :title="getSongTitle(song)"
-                  >
-                    {{ getSongTitle(song) }}
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <div
+                      class="font-semibold text-gray-900 line-clamp-2 sm:line-clamp-1 text-sm leading-snug group-hover:text-blue-600 transition-colors"
+                      :title="getSongTitle(song)"
+                    >
+                      {{ getSongTitle(song) }}
+                    </div>
+                    <span
+                      v-if="selectedPlatform === 'netease' && Number(song?.fee) === 1"
+                      class="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 border border-amber-500/30 leading-none"
+                    >
+                      VIP
+                    </span>
                   </div>
                   <div class="text-xs text-gray-500 lg:hidden truncate mt-0.5">
                     {{ getSongArtist(song) }}

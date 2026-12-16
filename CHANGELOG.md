@@ -2,6 +2,21 @@
 
 本文件汇总 TSBot（NeteaseTSBot）的主要版本发布记录，完整发行包与校验文件见 [GitHub Releases](https://github.com/yichen11818/NeteaseTSBot/releases)。
 
+## [v1.4.3](docs/releases/v1.4.3.md) - 2026-12-16
+
+- **WebUI 内置多机器人动态管理（[#47](https://github.com/yichen11818/NeteaseTSBot/issues/47)）**：在 AIO 单容器与 Windows/Linux 绿色一键包内建 `backend/bot_manager.py` 动态控制面与流式反代，支持在网页「设置 → 多机器人管理」一键热增删、启停、重启 TS3 / TS6 / Discord 独立实例（`data/bots/<id>/` 全隔离 + 复用主管理员密码 + 共享内置网易云 API），免改 Compose 与 `docker.sock`
+- **永不断歌电台模式（默认关闭）**：新增 `backend/radio.py` 与设置页「永不断歌电台」分组，队列自然放空时自动按 **相似歌曲（`/simi/song`） / 网易云私人 FM / 指定兜底歌单** 接管续播，支持去重窗口、自动回退、失败熔断与立即试播测试
+- **Web 端新版本检测与升级提示**：增强 `GET /admin/version` 返回更新摘要、发布时间、资产清单与部署模式识别；设置页新增「备份迁移与更新」版本卡片与顶栏可忽略新版本提示胶囊
+- **配置与多机器人一键备份 / 导出恢复**：新增 `backend/backup.py`、`GET/POST /admin/backup/*` 与 `/api/manager/backup/*`，基于 SQLite 在线热备份 API 支持单实例与多机器人全量导出 `.zip`（完整迁移含 `.cookie_key`/身份/Cookie，或脱敏合并模式），恢复前强校验 SHA-256 与 SQLite 完整性并自动留存恢复前快照
+- **一键部署体验加固与自诊断**：跨平台绿色包启动器新增 Web / 后端 / gRPC / 内置网易云 API 端口冲突自动避让与中文启动/崩溃排查提示；诊断中心新增 TeamSpeak DNS/Docker `127.0.0.1` 误填检查、网易云延迟与风控/连接排错清单、FFmpeg 与磁盘空间检测
+- **WebSpeak 插件同步兼容性加固**：抽离 `web/src/utils/apiError.ts` 消除 `BotInstancesManager.vue` 对 `../demo/api` 的直接依赖，新增自动化防回归测试
+
+## [v1.4.2](docs/releases/v1.4.2.md) - 2026-12-15
+
+- **Windows 绿色免安装一键包 & 全平台发行体系**：新增单端口独立 ASGI 模式（`backend/standalone_app.py`）与跨平台守护启动器（`scripts/portable_launcher.py`），自动发布 Windows 64 位 **全功能版（内置便携 Node 22 + 网易云 API）** 与 **标准轻量版** 免 Docker 双击一键包、`linux-amd64` / `linux-arm64` 预编译包、轻量 `deploy-bundle.zip`、多架构 All-in-One 单容器镜像（`yumi118/neteasetsbot-aio`）及自动生成的标准化 Release 下载导航页
+- **网易云音乐上游升级与 6 项深度适配**：默认上游切换至活跃维护的 `MFC-Creations/NeteaseCloudMusicApi`（`moefurina/neteasecloudmusicapi:latest`），新增海外防风控 `randomCNIP` 开关、灰歌与 30 秒 VIP 试听自动解灰（`/song/url/match`）、逐字 YRC 卡拉 OK 歌词 + 罗马音/翻译（`/lyric/new`）、`/cloudsearch` 云搜索与 VIP 徽章、`vivid` 臻音全景声音质，以及官方排行榜 / 每日推荐 / 私人 FM 发现面板
+- **零门槛新手体验、双语文档站与架构整理**：新增首次启动自动生成持久化 `TSBOT_COOKIE_KEY`、`--profile netease` 自动探测对接、`install.sh`/`install.ps1`/`update.sh` 一键脚本、VitePress 中英双语文档站、3 步新手向导 + 3 秒测试音 + 脱敏诊断报告、群公告指令速查表一键复制、`hostRuntime.ts` 嵌入式宿主适配、QQ 音乐托管续期加固与仓库目录规范化
+
 ## [v1.4.1](docs/releases/v1.4.1.md) - 2026-12-12
 
 - **全平台「聚合搜索」与搜索列表布局重构**：当已启用 ≥ 2 个可搜索音源时，搜索页首位展示 **聚合搜索**，一次搜索并行检索所有已启用音源（网易云 / QQ 音乐 / 酷狗 / Jellyfin / B 站 / yt-dlp / 本地音频），支持轮询混排、彩色来源徽章、按平台数量筛选胶囊与一键播控/收藏；搜索列表重构为固定比例自适应行布局，彻底解决长标题截断与右侧留白问题
