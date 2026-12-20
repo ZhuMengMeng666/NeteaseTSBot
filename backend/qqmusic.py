@@ -1,13 +1,51 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 import base64
+from http.cookiejar import CookieJar
 from http.cookies import SimpleCookie
 import json
 import time
+import weakref
 import httpx
 
 from .logger import logger
+
+
+class _StatelessCookieJar(CookieJar):
+    """CookieJar that discards Set-Cookie headers so a shared AsyncClient never leaks user cookies."""
+
+    def set_cookie(self, cookie: Any) -> None:  # noqa: ARG002
+        return
+
+
+_POOLED_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_pooled_http_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    client = _POOLED_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(
+            timeout=20,
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16, keepalive_expiry=30.0),
+            cookies=_StatelessCookieJar(),
+        )
+        _POOLED_CLIENTS[loop] = client
+    return client
+
+
+async def close_qqmusic_http_pool() -> None:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    client = _POOLED_CLIENTS.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 class QQMusicClient:
@@ -88,7 +126,7 @@ class QQMusicClient:
         return {"authst": self._authst, "tmeLoginType": self._tme_login_type}
 
     async def _post(self, url: str, body: str, headers: dict[str, str] | None = None, use_cookie: bool = True) -> dict[str, Any]:
-        """通用 POST 请求方法"""
+        """通用 POST 请求方法（复用无状态连接池，避免重复 TLS 握手且零跨用户 Cookie 串流）"""
         request_headers = self._base_headers.copy()
         if headers:
             request_headers.update(headers)
@@ -97,13 +135,13 @@ class QQMusicClient:
         if use_cookie and self._cookie:
             request_headers["Cookie"] = self._cookie
         
-        async with httpx.AsyncClient(timeout=20, headers=request_headers) as client:
-            r = await client.post(url, content=body)
-            r.raise_for_status()
-            return r.json()
+        client = _get_pooled_http_client()
+        r = await client.post(url, content=body, headers=request_headers)
+        r.raise_for_status()
+        return r.json()
 
     async def _get(self, url: str, headers: dict[str, str] | None = None, use_cookie: bool = True) -> dict[str, Any]:
-        """通用 GET 请求方法"""
+        """通用 GET 请求方法（复用无状态连接池，避免重复 TLS 握手且零跨用户 Cookie 串流）"""
         request_headers = self._base_headers.copy()
         if headers:
             request_headers.update(headers)
@@ -112,10 +150,10 @@ class QQMusicClient:
         if use_cookie and self._cookie:
             request_headers["Cookie"] = self._cookie
         
-        async with httpx.AsyncClient(timeout=20, headers=request_headers) as client:
-            r = await client.get(url)
-            r.raise_for_status()
-            return r.json()
+        client = _get_pooled_http_client()
+        r = await client.get(url, headers=request_headers)
+        r.raise_for_status()
+        return r.json()
 
     async def get_music_url(self, songmid: str, quality: str = "320") -> dict[str, Any]:
         """
@@ -873,6 +911,35 @@ class QQMusicClient:
         
         return await self._get(full_url)
 
+    async def get_user_collected_playlists(self, sin: int = 0, ein: int = 100) -> dict[str, Any]:
+        """获取用户收藏的歌单"""
+        if not self._cookie or not self._uin:
+            raise Exception("未设置 Cookie 或 UIN，请先登录")
+
+        url = "https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg"
+        params = {
+            "format": "json",
+            "inCharset": "utf8",
+            "outCharset": "utf-8",
+            "notice": "0",
+            "platform": "yqq",
+            "needNewCode": "0",
+            "ct": "20",
+            "cv": "4747474",
+            "cid": "205360956",
+            "userid": self._uin,
+            "reqtype": "3",
+            "sin": str(max(0, int(sin))),
+            "ein": str(max(1, int(ein))),
+            "g_tk": self._get_gtk(),
+        }
+        param_str = "&".join([f"{k}={v}" for k, v in params.items()])
+        full_url = f"{url}?{param_str}"
+        return await self._get(
+            full_url,
+            headers={"Referer": "https://y.qq.com/portal/profile.html"},
+        )
+
     def _get_gtk(self) -> str:
         """计算 g_tk 参数"""
         if not self._cookie:
@@ -887,6 +954,10 @@ class QQMusicClient:
         p_skey = jar.get("p_skey").value.strip() if jar.get("p_skey") and jar.get("p_skey").value else ""
         if not p_skey:
             p_skey = jar.get("skey").value.strip() if jar.get("skey") and jar.get("skey").value else ""
+        if not p_skey:
+            p_skey = jar.get("qqmusic_key").value.strip() if jar.get("qqmusic_key") and jar.get("qqmusic_key").value else ""
+        if not p_skey:
+            p_skey = jar.get("qm_keyst").value.strip() if jar.get("qm_keyst") and jar.get("qm_keyst").value else ""
         if not p_skey:
             return "0"
         

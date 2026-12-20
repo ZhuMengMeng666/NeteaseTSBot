@@ -665,6 +665,7 @@ const initialSettings = (): Record<string, string | number | boolean> => ({
   'backend.chat_announce_enabled': true,
   'backend.bot_locale': 'zh-CN',
   // 队列与上传 (queue_behavior)
+  'backend.remove_played_from_queue': false,
   'backend.saved_queues_enabled': true,
   'backend.auto_resume_queue_on_startup': false,
   'backend.upload_media_enabled': false,
@@ -791,6 +792,7 @@ const labels: Record<string, string> = {
   'voice.loudnorm_enabled': '启用响度均衡（Loudnorm）',
   'backend.chat_announce_enabled': '启用频道自动播报',
   'backend.bot_locale': '机器人回复语言',
+  'backend.remove_played_from_queue': '播放完成后自动移出队列',
   'backend.saved_queues_enabled': '启用保存/加载队列清单',
   'backend.auto_resume_queue_on_startup': '重启后自动恢复队列播放',
   'backend.radio_enabled': '启用永不断歌电台模式',
@@ -868,6 +870,7 @@ const demoSettingHelp: Record<string, string> = {
   'voice.ducking_hold_ms': '说话停顿后保持低音量的缓冲时长，避免句间抖动，默认 700ms。',
   'voice.ducking_release_ms': '无人说话后平滑恢复到原音量的时长，默认 500ms。',
   'voice.auto_pause_empty_channel': '机器人所在频道没有其他成员时自动暂停，有成员进入频道后自动恢复；不会误恢复手动暂停的曲目。',
+  'backend.remove_played_from_queue': '开启后，歌曲自然播完或切歌后自动从播放队列中删除（列表循环与单曲循环模式下自动保留）。',
   'backend.saved_queues_enabled': '开启后可在队列页和聊天命令（!save / !load / !queues）保存、替换或追加已存队列清单。',
   'backend.auto_resume_queue_on_startup': '开启后，服务重启且队列非空时自动从队首恢复播放。',
   'backend.radio_enabled': '默认关闭。开启后，当队列自然放空时自动接管续播（按所选电台来源挑选下一首）。',
@@ -1175,6 +1178,20 @@ function updateClock() {
 
 function advance(direction: number) {
   const index = queue.findIndex((item) => item.id === currentId)
+  const shouldConsume =
+    direction > 0 &&
+    index >= 0 &&
+    (repeat === 'none' || (Boolean(settings['backend.remove_played_from_queue']) && repeat !== 'all' && repeat !== 'one'))
+  if (shouldConsume) {
+    queue.splice(index, 1)
+    if (!queue.length) {
+      choose(null)
+      return
+    }
+    const nextIdx = shuffled && queue.length > 1 ? Math.floor(Math.random() * queue.length) : Math.min(index, queue.length - 1)
+    choose(queue[nextIdx]?.id ?? null)
+    return
+  }
   let next = index + direction
   if (shuffled && queue.length > 1) {
     next = (index + 1 + Math.floor(Math.random() * (queue.length - 1))) % queue.length
@@ -1189,6 +1206,7 @@ function demoSettingGroup(key: string): string {
   if (key.startsWith('backend.playback_')) return 'recovery'
   if (key.startsWith('backend.radio_')) return 'radio'
   if (
+    key === 'backend.remove_played_from_queue' ||
     key === 'backend.saved_queues_enabled' ||
     key === 'backend.auto_resume_queue_on_startup' ||
     key === 'backend.upload_media_enabled' ||
@@ -1393,6 +1411,28 @@ function toPlaylistPayload(pl: SnapshotPlaylist) {
   }
 }
 
+const demoUserQrPolls = new Map<string, number>()
+
+const DEMO_QR_SVG_DATA_URL =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">' +
+      '<rect width="120" height="120" fill="#ffffff"/>' +
+      '<rect x="10" y="10" width="32" height="32" fill="none" stroke="#111827" stroke-width="6"/>' +
+      '<rect x="20" y="20" width="12" height="12" fill="#111827"/>' +
+      '<rect x="78" y="10" width="32" height="32" fill="none" stroke="#111827" stroke-width="6"/>' +
+      '<rect x="88" y="20" width="12" height="12" fill="#111827"/>' +
+      '<rect x="10" y="78" width="32" height="32" fill="none" stroke="#111827" stroke-width="6"/>' +
+      '<rect x="20" y="88" width="12" height="12" fill="#111827"/>' +
+      '<rect x="52" y="18" width="14" height="14" fill="#2563eb"/>' +
+      '<rect x="52" y="52" width="16" height="16" fill="#111827"/>' +
+      '<rect x="76" y="54" width="12" height="12" fill="#2563eb"/>' +
+      '<rect x="92" y="74" width="16" height="16" fill="#111827"/>' +
+      '<rect x="56" y="82" width="14" height="14" fill="#111827"/>' +
+      '<rect x="74" y="92" width="12" height="12" fill="#2563eb"/>' +
+    '</svg>',
+  )
+
 export function demoRequest(path: string, init: RequestInit = {}): unknown {
   const url = new URL(path, 'https://demo.invalid')
   const route = url.pathname
@@ -1409,6 +1449,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
   let result: unknown
 
   const demoFeatures = {
+    remove_played_from_queue: Boolean(settings['backend.remove_played_from_queue']),
     saved_queues_enabled: Boolean(settings['backend.saved_queues_enabled']),
     auto_resume_queue_on_startup: Boolean(settings['backend.auto_resume_queue_on_startup']),
     radio_enabled: Boolean(settings['backend.radio_enabled']),
@@ -1883,12 +1924,316 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       requires_login: false,
       songs: data.songs.slice(offset, offset + 5).map(toNeteaseSong),
     }
+  } else if (route === '/netease/qr/key' && method === 'GET') {
+    const unikey = `demo-ne-${Date.now()}`
+    demoUserQrPolls.set(unikey, 0)
+    result = { code: 200, data: { unikey } }
+  } else if (route === '/netease/qr/create' && method === 'GET') {
+    result = { code: 200, data: { qrurl: 'https://music.163.com/', qrimg: DEMO_QR_SVG_DATA_URL } }
+  } else if (route === '/netease/qr/check' && method === 'GET') {
+    const key = url.searchParams.get('key') || ''
+    const polls = (demoUserQrPolls.get(key) ?? 0) + 1
+    demoUserQrPolls.set(key, polls)
+    if (polls < 2) {
+      result = { code: 802, message: '演示模式：已扫码，模拟确认中...' }
+    } else {
+      demoUserQrPolls.delete(key)
+      result = { code: 803, message: '授权登录成功（演示）', cookie: 'MUSIC_U=demo_personal_netease_session' }
+    }
+  } else if (route === '/qqmusic/user/qr/start' && method === 'POST') {
+    const sessionId = `demo-qq-${Date.now()}`
+    demoUserQrPolls.set(sessionId, 0)
+    result = {
+      ok: true,
+      session_id: sessionId,
+      qr_image_base64: DEMO_QR_SVG_DATA_URL,
+      expires_in: 180,
+    }
+  } else if (route === '/qqmusic/user/qr/check' && method === 'GET') {
+    const sid = url.searchParams.get('session_id') || ''
+    const polls = (demoUserQrPolls.get(sid) ?? 0) + 1
+    demoUserQrPolls.set(sid, polls)
+    if (polls < 2) {
+      result = { status: 'scanning', message: '演示模式：已扫码，模拟确认中...' }
+    } else {
+      demoUserQrPolls.delete(sid)
+      result = {
+        status: 'authorized',
+        uin: '10001',
+        cookie: 'uin=o10001; qqmusic_uin=10001; qm_keyst=demo_personal_qq_key; qqmusic_key=demo_personal_qq_key; login_type=2; tmeLoginType=2',
+        session_bundle: 'demo_encrypted_qq_renewal_bundle_v1',
+        has_renewal: true,
+        expires_at: Math.floor(Date.now() / 1000) + 72 * 3600,
+        message: '演示模式登录成功',
+      }
+    }
+  } else if (route === '/qqmusic/user/refresh' && method === 'POST') {
+    const bundle = String(body.session_bundle || '').trim()
+    if (!bundle) {
+      result = { ok: false, status: 'reauth_required', message: '缺少自动续期凭据' }
+    } else {
+      result = {
+        ok: true,
+        status: 'refreshed',
+        uin: '10001',
+        cookie: 'uin=o10001; qqmusic_uin=10001; qm_keyst=demo_refreshed_qq_key; qqmusic_key=demo_refreshed_qq_key; login_type=2; tmeLoginType=2',
+        session_bundle: 'demo_encrypted_qq_renewal_bundle_v2',
+        has_renewal: true,
+        expires_at: Math.floor(Date.now() / 1000) + 72 * 3600,
+        message: '演示模式：QQ 音乐个人 Key 已续期',
+      }
+    }
+  } else if (route === '/qqmusic/user/cookie/validate' && method === 'POST') {
+    const raw = String(body.cookie || '').trim()
+    if (!raw) throw new Error('Cookie 不能为空')
+    result = { ok: true, uin: '10001', nickname: 'TSBot 演示账号', cookie: raw }
+  } else if (route === '/bilibili/user/qr/start' && method === 'POST') {
+    const sessionId = `demo-bili-${Date.now()}`
+    demoUserQrPolls.set(sessionId, 0)
+    result = {
+      ok: true,
+      session_id: sessionId,
+      qr_url: 'https://www.bilibili.com/',
+      qr_image_base64: DEMO_QR_SVG_DATA_URL,
+      expires_in: 180,
+    }
+  } else if (route === '/bilibili/user/qr/check' && method === 'GET') {
+    const sid = url.searchParams.get('session_id') || ''
+    const polls = (demoUserQrPolls.get(sid) ?? 0) + 1
+    demoUserQrPolls.set(sid, polls)
+    if (polls < 2) {
+      result = { status: 'scanned', message: '演示模式：已扫码，模拟确认中...' }
+    } else {
+      demoUserQrPolls.delete(sid)
+      result = {
+        status: 'authorized',
+        mid: 946974,
+        uname: 'TSBot B站演示号',
+        cookie: 'SESSDATA=demo_personal_bili_sess; DedeUserID=946974',
+        message: '演示模式登录成功',
+      }
+    }
+  } else if (route === '/bilibili/user/cookie/validate' && method === 'POST') {
+    const raw = String(body.cookie || '').trim()
+    if (!raw) throw new Error('Cookie 不能为空')
+    result = { ok: true, mid: 946974, uname: 'TSBot B站演示号', cookie: raw }
   } else if (route === '/netease/likes') {
     result = {
       songs: data.songs.slice(0, 12).map(toNeteaseSong),
       has_more: false,
       offset: 0,
       limit: 200,
+    }
+  } else if (route === '/qqmusic/likes' && method === 'GET') {
+    const qqTracks = data.qqSongs.map((s) => ({
+      id: String(s.id),
+      source: 'qqmusic',
+      track_id: `qqmusic:${s.mid}`,
+      song_mid: s.mid,
+      name: s.name,
+      title: s.name,
+      artist: s.artists.join(', '),
+      album: s.album,
+      album_mid: '',
+      artwork_url: s.cover || fallbackCover,
+      ar: s.artists.map((name) => ({ name })),
+      al: { name: s.album, picUrl: s.cover || fallbackCover },
+      dt: s.durationSec * 1000,
+      duration_ms: s.durationSec * 1000,
+    }))
+    result = {
+      logged_in: true,
+      uin: '10001',
+      nickname: 'TSBot 演示账号',
+      liked_playlist_id: '646422645',
+      total: qqTracks.length,
+      songs: qqTracks,
+      playlists: [
+        {
+          id: '646422645',
+          source: 'qqmusic',
+          kind: 'playlist',
+          name: '我喜欢',
+          coverImgUrl: qqTracks[0]?.artwork_url || '',
+          song_count: qqTracks.length,
+          trackCount: qqTracks.length,
+          playCount: 1280,
+          dirid: 201,
+          is_liked: true,
+          category: 'created',
+          creator: { nickname: 'TSBot 演示账号' },
+          url: 'https://y.qq.com/n/ryqq/playlist/646422645',
+        },
+        {
+          id: '9319884303',
+          source: 'qqmusic',
+          kind: 'playlist',
+          name: 'KTV 精选（演示）',
+          coverImgUrl: qqTracks[1]?.artwork_url || qqTracks[0]?.artwork_url || '',
+          song_count: qqTracks.length,
+          trackCount: qqTracks.length,
+          playCount: 320,
+          dirid: 1,
+          is_liked: false,
+          category: 'created',
+          creator: { nickname: 'TSBot 演示账号' },
+          url: 'https://y.qq.com/n/ryqq/playlist/9319884303',
+        },
+      ],
+    }
+  } else if (/^\/qqmusic\/playlist\/[^/]+\/detail$/.test(route) && method === 'GET') {
+    const pid = decodeURIComponent(route.split('/')[3] || '')
+    const qqTracks = data.qqSongs.map((s) => ({
+      id: String(s.id),
+      source: 'qqmusic',
+      track_id: `qqmusic:${s.mid}`,
+      song_mid: s.mid,
+      name: s.name,
+      title: s.name,
+      artist: s.artists.join(', '),
+      album: s.album,
+      album_mid: '',
+      artwork_url: s.cover || fallbackCover,
+      ar: s.artists.map((name) => ({ name })),
+      al: { name: s.album, picUrl: s.cover || fallbackCover },
+      dt: s.durationSec * 1000,
+      duration_ms: s.durationSec * 1000,
+    }))
+    result = {
+      playlist: {
+        id: pid,
+        source: 'qqmusic',
+        kind: 'playlist',
+        name: pid === '646422645' ? '我喜欢' : `QQ 音乐歌单 ${pid}`,
+        coverImgUrl: qqTracks[0]?.artwork_url || '',
+        description: '演示模式 QQ 音乐歌单详情',
+        playCount: 1280,
+        trackCount: qqTracks.length,
+        createTime: Date.now() - 86400_000 * 30,
+        creator: { nickname: 'TSBot 演示账号', avatarUrl: '' },
+        url: `https://y.qq.com/n/ryqq/playlist/${pid}`,
+        tracks: qqTracks,
+      },
+    }
+  } else if (route === '/queue/qqmusic/playlist' && method === 'POST') {
+    const addedIds: number[] = []
+    for (const s of data.qqSongs) {
+      const item: Track = {
+        id: nextId++,
+        track_id: `qqmusic:${s.mid}`,
+        title: s.name,
+        artist: s.artists.join(' / '),
+        album: s.album,
+        artwork: s.cover || fallbackCover,
+        duration: s.durationSec,
+      }
+      queue.push(item)
+      addedIds.push(item.id)
+    }
+    if (body.play_first && addedIds.length) {
+      choose(addedIds[0])
+      playing = true
+    }
+    result = { ok: true, added: addedIds.length, failed: 0, title: 'QQ 音乐演示歌单', playback_error: '' }
+  } else if (route === '/bilibili/user/collections' && method === 'GET') {
+    const reqMid = Number(url.searchParams.get('mid') || 946974) || 946974
+    const firstCover = data.bilibiliVideos[0]?.cover || fallbackCover
+    const secondCover = data.bilibiliVideos[1]?.cover || firstCover
+    result = {
+      logged_in: true,
+      mid: reqMid,
+      uname: 'TSBot B站演示号',
+      created: [
+        {
+          kind: 'fav',
+          id: 3600132992,
+          mid: reqMid,
+          title: '默认收藏夹 · 演示音乐',
+          cover: firstCover,
+          media_count: data.bilibiliVideos.length,
+          creator: 'TSBot B站演示号',
+          category: 'created',
+          attr: 0,
+          intro: '演示 B 站自建收藏夹',
+          url: `https://space.bilibili.com/${reqMid}/favlist?fid=3600132992`,
+        },
+      ],
+      collected: [
+        {
+          kind: 'season',
+          id: 2046621,
+          mid: 946974,
+          title: '治愈系钢琴现场合集（演示）',
+          cover: secondCover,
+          media_count: data.bilibiliVideos.length,
+          creator: 'Demo UP',
+          category: 'collected',
+          attr: 0,
+          intro: '演示 B 站收藏合集',
+          url: 'https://space.bilibili.com/946974/channel/collectiondetail?sid=2046621',
+        },
+      ],
+      warnings: [],
+    }
+  } else if (route === '/bilibili/collections/resolve' && method === 'GET') {
+    const kindParam = String(url.searchParams.get('kind') || '').trim().toLowerCase()
+    const rawUrl = String(url.searchParams.get('url') || '').trim()
+    const isSeason = kindParam === 'season' || rawUrl.includes('collectiondetail') || rawUrl.includes('sid=')
+    const colId = Number(url.searchParams.get('collection_id') || (isSeason ? 2046621 : 3600132992)) || 3600132992
+    const colMid = Number(url.searchParams.get('mid') || 946974) || 946974
+    const items = data.bilibiliVideos.map((v) => ({
+      video_id: v.video_id,
+      track_id: `bilibili:${v.video_id}`,
+      title: v.title,
+      duration_ms: v.duration_ms,
+      artwork_url: v.cover || fallbackCover,
+      artist: v.artist,
+    }))
+    result = {
+      kind: isSeason ? 'season' : 'fav',
+      id: colId,
+      mid: colMid,
+      title: isSeason ? '治愈系钢琴现场合集（演示）' : '默认收藏夹 · 演示音乐',
+      total: items.length,
+      truncated: false,
+      cover: items[0]?.artwork_url || '',
+      creator: isSeason ? 'Demo UP' : 'TSBot B站演示号',
+      description: '演示模式 B 站收藏夹/合集详情',
+      url: rawUrl || (isSeason
+        ? `https://space.bilibili.com/${colMid}/channel/collectiondetail?sid=${colId}`
+        : `https://space.bilibili.com/${colMid}/favlist?fid=${colId}`),
+      items,
+    }
+  } else if (route === '/queue/bilibili/collection' && method === 'POST') {
+    const ids: number[] = []
+    for (const v of data.bilibiliVideos) {
+      const item: Track = {
+        id: nextId++,
+        track_id: `bilibili:${v.video_id}`,
+        title: v.title,
+        artist: v.artist,
+        album: 'B站收藏/合集',
+        artwork: v.cover || fallbackCover,
+        duration: Math.round((v.duration_ms || 0) / 1000),
+      }
+      queue.push(item)
+      ids.push(item.id)
+    }
+    if (body.play_now && ids.length) {
+      choose(ids[0])
+      playing = true
+    }
+    result = {
+      ok: true,
+      kind: body.kind || 'fav',
+      collection_id: Number(body.collection_id || 3600132992),
+      title: '演示 B 站列表',
+      total: ids.length,
+      truncated: false,
+      count: ids.length,
+      skipped: 0,
+      ids,
+      id: ids[0] || 0,
     }
   } else if (/^\/lyrics\/\d+$/.test(route)) {
     const itemId = Number(route.split('/')[2])
@@ -2009,7 +2354,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       ready: true,
       driver: String(settings['voice.driver'] || 'teamspeak'),
       deployment_mode: 'aio',
-      version: '1.4.3',
+      version: '1.4.5',
       checks: [
         check('backend', '后端与数据库', '模拟后端与数据库读取正常'),
         check('encryption', '启动加密密钥', '模拟自动持久化加密密钥已就绪 (data/.cookie_key)'),
@@ -2025,12 +2370,12 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
       demo: true,
       ready: true,
       driver: String(settings['voice.driver'] || 'teamspeak'),
-      version: '1.4.3',
+      version: '1.4.5',
       generated_at: new Date().toISOString(),
       markdown: [
         '### NeteaseTSBot Sanitized Diagnostics Report (Demo)',
         '',
-        '- **Version**: `v1.4.3`',
+        '- **Version**: `v1.4.5`',
         `- **Voice Driver**: \`${String(settings['voice.driver'] || 'teamspeak')}\``,
         '- **Overall Ready**: `Yes (Demo Simulation)`',
         '',
@@ -2069,7 +2414,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       demo: true,
       schema_version: 1,
-      app_version: '1.4.3',
+      app_version: '1.4.5',
       created_at: new Date().toISOString(),
       scope: isMulti ? 'multi' : 'single',
       include_secrets: includeSec,
@@ -2084,7 +2429,7 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     result = {
       valid: true,
       schema_version: 1,
-      app_version: '1.4.3',
+      app_version: '1.4.5',
       created_at: new Date().toISOString(),
       scope: demoManagedBots.length > 1 ? 'multi' : 'single',
       include_secrets: true,
@@ -2187,18 +2532,17 @@ export function demoRequest(path: string, init: RequestInit = {}): unknown {
     }
   } else if (route === '/admin/version' && method === 'GET') {
     result = {
-      current_version: '1.4.3',
-      latest_version: '1.4.3',
+      current_version: '1.4.5',
+      latest_version: '1.4.5',
       update_available: false,
       release_url: 'https://github.com/yichen11818/NeteaseTSBot/releases',
-      release_name: 'v1.4.3',
+      release_name: 'v1.4.5',
       release_notes: [
-        '### v1.4.3 更新摘要',
-        '- WebUI 内置多机器人动态管理（AIO 单容器 & Windows/Linux 绿色包免改 Compose 热增删）',
-        '- 永不断歌电台模式（队列放空自动接管：网易云私人 FM / 相似歌曲 / 兜底歌单，默认关闭）',
-        '- Web 端新版本检测与升级摘要提示',
-        '- 配置与多机器人一键备份 / 导出恢复（Windows 绿色包 ↔ NAS / Docker 跨机无缝迁移）',
-        '- 一键部署加固：启动器端口冲突自动避让 + 中文一键排错自诊断',
+        '### v1.4.5 更新摘要',
+        '- 「我的喜欢」与「本地收藏」新增 QQ 音乐 / B 站支持，并实现按浏览器独立个人账号隔离',
+        '- 修复 QQ 音乐个人 OAuth 扫码登录，新增个人 Key 自动续期与安全限流 / O(1) 缓存 / GZip 优化',
+        '- 网易云新增内置 QQ 音乐 / 酷狗跨源解灰回退，本地收藏失效 ID 支持自动匹配并原地修复',
+        '- 修复 TeamSpeak 语音重连 panic、播放状态闪烁并增加 ConnectFailedBanned 30s 退避保护',
       ].join('\n'),
       published_at: new Date().toISOString(),
       prerelease: false,
